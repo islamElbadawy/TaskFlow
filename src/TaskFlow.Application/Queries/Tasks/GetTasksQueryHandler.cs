@@ -24,16 +24,27 @@ public class GetTasksQueryHandler : IQueryHandler<GetTasksQuery, Result<Paginate
     public async Task<Result<PaginatedList<TaskListDto>>> HandleAsync(GetTasksQuery query,
         CancellationToken cancellationToken = default)
     {
-        if (!_currentUserService.TryGetActor(out var actorId, out var actorRole))
+        if (!_currentUserService.TryGetUserId(out var actorId))
             return Result<PaginatedList<TaskListDto>>.Unauthorized(CurrentUserExtensions.NoActorMessage);
 
-        var isAdmin = actorRole == UserRole.Admin;
-        if (!isAdmin && (query.AssignedToId.HasValue || query.Unassigned))
-            return Result<PaginatedList<TaskListDto>>.Forbidden("Only Admins can filter tasks by assignee.");
+        var teamExists = await _unitOfWork.Teams.AnyAsync(t => t.Id == query.TeamId, cancellationToken);
+        if (!teamExists)
+            return Result<PaginatedList<TaskListDto>>.NotFound(TeamAccessExtensions.TeamNotFoundMessage);
 
-        // Shape is validated by GetTasksQueryValidator; parse here only to get the typed values.
+        var access = await _unitOfWork.GetTeamAccessAsync(query.TeamId, actorId, cancellationToken);
+        if (access is null)
+            return Result<PaginatedList<TaskListDto>>.Forbidden(TeamAccessExtensions.NotTeamMemberMessage);
+        if (access.Value.IsSuspended)
+            return Result<PaginatedList<TaskListDto>>.Forbidden(TeamAccessExtensions.SuspendedMessage(access.Value.SuspensionReason));
+
+        var isPrivileged = access.Value.Role is TeamRole.Admin or TeamRole.Manager;
+        if (!isPrivileged && (query.AssignedToId.HasValue || query.Unassigned))
+            return Result<PaginatedList<TaskListDto>>.Forbidden(
+                "Only team Managers and Admins can filter tasks by assignee.");
+
         TaskItemStatus? status = Enum.TryParse<TaskItemStatus>(query.Status, true, out var s) ? s : null;
         TaskPriority? priority = Enum.TryParse<TaskPriority>(query.Priority, true, out var p) ? p : null;
+        var teamId = query.TeamId;
         var assignedToId = query.AssignedToId;
         var createdById = query.CreatedById;
         var unassigned = query.Unassigned;
@@ -49,9 +60,9 @@ public class GetTasksQueryHandler : IQueryHandler<GetTasksQuery, Result<Paginate
         var search = string.IsNullOrWhiteSpace(query.Search) ? null : query.Search.Trim().ToLower();
         var now = DateTime.UtcNow;
 
-        // Non-admins only see tasks they created or are assigned to; unused filters collapse to "true" in SQL.
         Expression<Func<TaskItem, bool>> filter = t =>
-            (isAdmin || t.CreatedByUserId == actorId || t.AssignedToUserId == actorId) &&
+            t.TeamId == teamId &&
+            (isPrivileged || t.CreatedByUserId == actorId || t.AssignedToUserId == actorId) &&
             (status == null || t.Status == status) &&
             (priority == null || t.Priority == priority) &&
             (assignedToId == null || t.AssignedToUserId == assignedToId) &&
@@ -65,7 +76,6 @@ public class GetTasksQueryHandler : IQueryHandler<GetTasksQuery, Result<Paginate
 
         var skip = (query.Page - 1) * query.PageSize;
         var items = string.Equals(query.Sort, GetTasksQuery.SortByPosition, StringComparison.OrdinalIgnoreCase)
-            // Board order: columns left to right, then top to bottom; ties (gaps don't matter) by age, then id.
             ? await _unitOfWork.TasksItems.ListAsync(
                 filter,
                 orderBy: q => q

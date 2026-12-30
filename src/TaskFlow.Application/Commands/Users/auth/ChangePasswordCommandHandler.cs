@@ -20,11 +20,13 @@ public class ChangePasswordCommandHandler : ICommandHandler<ChangePassowrdComman
     public async Task<Result<bool>> HandleAsync(ChangePassowrdCommand command, CancellationToken cancellationToken)
     {
         var user = await _unitOfWork.Users.GetByIdAsync(command.UserId, cancellationToken);
-        if(user == null)
+        if (user == null)
             return Result<bool>.NotFound("User not found.");
-        
 
-        if (!_passwordService.VerifyPassword(command.CurrentPassword, user.PasswordHash))  
+        if (string.IsNullOrEmpty(user.PasswordHash))
+            return Result<bool>.Validation("Password login is not enabled for this account.");
+
+        if (!_passwordService.VerifyPassword(command.CurrentPassword, user.PasswordHash))
             return Result<bool>.Validation("Current password is incorrect.");
 
         user.PasswordHash = _passwordService.HashPassword(command.NewPassword);

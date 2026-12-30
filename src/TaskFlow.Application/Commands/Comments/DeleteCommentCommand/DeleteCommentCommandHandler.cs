@@ -5,7 +5,7 @@ using TaskFlow.Domain.Interfaces;
 
 namespace TaskFlow.Application.Commands.Comments;
 
-/// <summary>The author or an Admin (moderation) may delete a comment.</summary>
+/// <summary>The author or a team Admin (moderation) may delete a comment.</summary>
 public class DeleteCommentCommandHandler : ICommandHandler<DeleteCommentCommand, Result<bool>>
 {
     private readonly IUnitOfWork _unitOfWork;
@@ -19,15 +19,23 @@ public class DeleteCommentCommandHandler : ICommandHandler<DeleteCommentCommand,
 
     public async Task<Result<bool>> HandleAsync(DeleteCommentCommand command, CancellationToken cancellationToken)
     {
-        if (!_currentUserService.TryGetActor(out var actorId, out var actorRole))
+        if (!_currentUserService.TryGetUserId(out var actorId))
             return Result<bool>.Unauthorized(CurrentUserExtensions.NoActorMessage);
 
         var comment = await _unitOfWork.Comments.GetByIdAsync(command.CommentId, cancellationToken);
         if (comment == null)
             return Result<bool>.NotFound("Comment not found");
 
-        if (!comment.CanBeDeletedBy(actorId, actorRole))
-            return Result<bool>.Forbidden("Only the author or an Admin can delete this comment.");
+        var teamId = (await _unitOfWork.TasksItems.ListAsync(
+            t => t.Id == comment.TaskId, t => t.TeamId, cancellationToken)).SingleOrDefault();
+        var access = await _unitOfWork.GetTeamAccessAsync(teamId, actorId, cancellationToken);
+        if (access is null)
+            return Result<bool>.Forbidden(TeamAccessExtensions.NotTeamMemberMessage);
+        if (access.Value.IsSuspended)
+            return Result<bool>.Forbidden(TeamAccessExtensions.SuspendedMessage(access.Value.SuspensionReason));
+
+        if (!comment.CanBeDeletedBy(actorId, access.Value.Role))
+            return Result<bool>.Forbidden("Only the author or a team Admin can delete this comment.");
 
         await _unitOfWork.Comments.DeleteAsync(comment, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);

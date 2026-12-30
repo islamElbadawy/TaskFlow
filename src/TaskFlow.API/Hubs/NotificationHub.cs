@@ -11,7 +11,7 @@ public interface INotificationClient
     /// <summary>A new notification for the connected user (same shape as GET /api/notifications items).</summary>
     Task ReceiveNotification(NotificationDto notification);
 
-    /// <summary>Broadcast to connected clients when any task is created, updated, moved, or deleted.</summary>
+    /// <summary>Sent to team members affected when a task is created, updated, moved, or deleted.</summary>
     Task BoardChanged(BoardChangeDto change);
 }
 
@@ -24,8 +24,6 @@ public interface INotificationClient
 [Authorize]
 public class NotificationHub : Hub<INotificationClient>
 {
-    public const string AdminGroup = "admins";
-
     private readonly IUserConnectionTracker _connectionTracker;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<NotificationHub> _logger;
@@ -48,8 +46,6 @@ public class NotificationHub : Hub<INotificationClient>
             return;
 
         _connectionTracker.OnConnected(userId);
-        if (Context.User?.IsInRole("Admin") == true)
-            await Groups.AddToGroupAsync(Context.ConnectionId, AdminGroup);
 
         try
         {

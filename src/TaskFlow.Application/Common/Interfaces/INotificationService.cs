@@ -10,12 +10,13 @@ public interface INotificationService
 {
     /// <summary>Adds a notification to the unit of work without saving it.</summary>
     Task StageAsync(Guid userId, NotificationType type, string message, Guid? relatedTaskId,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default, Guid? relatedTeamId = null, bool sendEmail = false);
 
     /// <summary>Pushes every staged notification to its user. Call only after SaveChanges succeeded.
     /// Push failures are logged, never thrown: the notifications are already stored.</summary>
     Task PublishStagedAsync(CancellationToken cancellationToken = default);
 
     /// <summary>Stages, saves and publishes a single notification.</summary>
-    Task CreateNotificationAsync(Guid userId, string message, NotificationType type, Guid? relatedTaskId = null, CancellationToken cancellationToken = default);
+    Task CreateNotificationAsync(Guid userId, string message, NotificationType type, Guid? relatedTaskId = null,
+        CancellationToken cancellationToken = default, Guid? relatedTeamId = null);
 }

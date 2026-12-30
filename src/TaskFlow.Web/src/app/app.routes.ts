@@ -1,7 +1,7 @@
 import { Routes } from '@angular/router';
 import { authGuard } from './core/auth/auth.guard';
 import { guestGuard } from './core/auth/guest.guard';
-import { roleGuard } from './core/auth/role.guard';
+import { superAdminGuard } from './core/auth/super-admin.guard';
 import { unsavedChangesGuard } from './core/auth/unsaved-changes.guard';
 
 export const routes: Routes = [
@@ -18,6 +18,19 @@ export const routes: Routes = [
     loadComponent: () => import('./features/auth/register.page').then((m) => m.RegisterPage),
   },
   {
+    path: 'forgot-password',
+    title: 'forgotPasswordTitle',
+    canActivate: [guestGuard],
+    loadComponent: () =>
+      import('./features/auth/forgot-password.page').then((m) => m.ForgotPasswordPage),
+  },
+  {
+    path: 'reset-password',
+    title: 'resetPasswordTitle',
+    loadComponent: () =>
+      import('./features/auth/reset-password.page').then((m) => m.ResetPasswordPage),
+  },
+  {
     path: '',
     loadComponent: () => import('./layout/shell').then((m) => m.AppShell),
     canActivate: [authGuard],
@@ -30,32 +43,53 @@ export const routes: Routes = [
           import('./features/dashboard/dashboard.page').then((m) => m.DashboardPage),
       },
       {
-        path: 'tasks',
-        title: 'allTasks',
-        loadComponent: () => import('./features/tasks/task-list.page').then((m) => m.TaskListPage),
-      },
-      {
-        path: 'tasks/board',
-        title: 'board',
-        loadComponent: () => import('./features/tasks/board.page').then((m) => m.BoardPage),
-      },
-      {
-        path: 'tasks/new',
-        title: 'newTaskTitle',
-        canActivate: [roleGuard('Admin', 'Manager')],
-        canDeactivate: [unsavedChangesGuard],
-        loadComponent: () => import('./features/tasks/task-form.page').then((m) => m.TaskFormPage),
-      },
-      {
-        path: 'tasks/:id/edit',
-        title: 'editTaskTitle',
-        canDeactivate: [unsavedChangesGuard],
-        loadComponent: () => import('./features/tasks/task-form.page').then((m) => m.TaskFormPage),
+        path: 'teams/:teamId',
+        loadComponent: () => import('./features/teams/team-layout').then((m) => m.TeamLayout),
+        children: [
+          { path: '', pathMatch: 'full', redirectTo: 'board' },
+          {
+            path: 'board',
+            title: 'board',
+            loadComponent: () => import('./features/tasks/board.page').then((m) => m.BoardPage),
+          },
+          {
+            path: 'tasks',
+            title: 'allTasks',
+            loadComponent: () =>
+              import('./features/tasks/task-list.page').then((m) => m.TaskListPage),
+          },
+          {
+            path: 'tasks/new',
+            title: 'newTaskTitle',
+            canDeactivate: [unsavedChangesGuard],
+            loadComponent: () =>
+              import('./features/tasks/task-form.page').then((m) => m.TaskFormPage),
+          },
+          {
+            path: 'tasks/:id/edit',
+            title: 'editTaskTitle',
+            canDeactivate: [unsavedChangesGuard],
+            loadComponent: () =>
+              import('./features/tasks/task-form.page').then((m) => m.TaskFormPage),
+          },
+          {
+            path: 'tasks/:id',
+            title: 'tasks',
+            loadComponent: () => import('./features/tasks/task.page').then((m) => m.TaskPage),
+          },
+          {
+            path: 'members',
+            title: 'members',
+            loadComponent: () =>
+              import('./features/teams/team-members.page').then((m) => m.TeamMembersPage),
+          },
+        ],
       },
       {
         path: 'tasks/:id',
         title: 'tasks',
-        loadComponent: () => import('./features/tasks/task.page').then((m) => m.TaskPage),
+        loadComponent: () =>
+          import('./features/tasks/task-redirect.page').then((m) => m.TaskRedirectPage),
       },
       {
         path: 'notifications',
@@ -69,10 +103,11 @@ export const routes: Routes = [
         loadComponent: () => import('./features/profile/profile.page').then((m) => m.ProfilePage),
       },
       {
-        path: 'admin/users',
-        title: 'users',
-        canActivate: [roleGuard('Admin')],
-        loadComponent: () => import('./features/admin/users.page').then((m) => m.UsersPage),
+        path: 'admin',
+        title: 'superAdminTitle',
+        canActivate: [superAdminGuard],
+        loadComponent: () =>
+          import('./features/super-admin/super-admin.page').then((m) => m.SuperAdminPage),
       },
     ],
   },

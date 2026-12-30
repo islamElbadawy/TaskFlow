@@ -6,8 +6,12 @@ import { errorInterceptor } from '../http/error.interceptor';
 import { BoardApi } from './board.api';
 import { TaskListItem } from './models';
 
+const TEAM_ID = '10000000-0000-0000-0000-000000000001';
+
 const sampleTask = (withPosition: boolean): TaskListItem => ({
   id: 't1',
+  teamId: TEAM_ID,
+  teamName: 'Core Platform',
   title: 'Write docs',
   status: 'Todo',
   priority: 'High',
@@ -40,14 +44,14 @@ describe('BoardApi', () => {
 
   afterEach(() => controller.verify());
 
-  it('uses sort=position and PATCH /move directly', () => {
+  it('uses team-scoped sort=position and PATCH /move directly', () => {
     let loaded = 0;
-    api.loadColumn('Todo', {}).subscribe((res) => {
+    api.loadColumn(TEAM_ID, 'Todo', {}).subscribe((res) => {
       loaded = res.items.length;
     });
 
     const req = controller.expectOne(
-      (r) => r.url === '/api/tasks' && r.params.get('sort') === 'position',
+      (r) => r.url === `/api/teams/${TEAM_ID}/tasks` && r.params.get('sort') === 'position',
     );
     req.flush({
       isSuccess: true,
@@ -77,7 +81,7 @@ describe('BoardApi', () => {
     expect(movedStatus).toBe('InProgress');
   });
 
-  it('propagates 404 on PATCH /move instead of silently disabling position mode', () => {
+  it('propagates 404 on PATCH /move', () => {
     let errorStatus = 0;
     api.moveTask('missing', 'Done', null).subscribe({
       error: (err: { status: number }) => {

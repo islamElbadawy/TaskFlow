@@ -10,10 +10,8 @@ using TaskFlow.Domain.Interfaces;
 namespace TaskFlow.Application.Commands.Tasks;
 
 /// <summary>
-/// Moves a task to a place in a status column (drag and drop on the board). Same permission as a status change:
-/// creator, assignee, Manager or Admin, also for a reorder inside the column. Both affected columns are renumbered
-/// 0..n-1 and saved in one SaveChanges (one database transaction), together with the notifications of a status
-/// change. Concurrent moves: last write wins.
+/// Moves a task to a place in a status column inside its team (drag and drop on the board).
+/// Same permission as a status change: creator, assignee, team Manager or team Admin.
 /// </summary>
 public class MoveTaskCommandHandler : ICommandHandler<MoveTaskCommand, Result<TaskDto>>
 {
@@ -31,7 +29,7 @@ public class MoveTaskCommandHandler : ICommandHandler<MoveTaskCommand, Result<Ta
 
     public async Task<Result<TaskDto>> HandleAsync(MoveTaskCommand command, CancellationToken cancellationToken)
     {
-        if (!_currentUserService.TryGetActor(out var actorId, out var actorRole))
+        if (!_currentUserService.TryGetUserId(out var actorId))
             return Result<TaskDto>.Unauthorized(CurrentUserExtensions.NoActorMessage);
 
         if (!Enum.TryParse<TaskItemStatus>(command.Status, true, out var status) || !Enum.IsDefined(status))
@@ -41,15 +39,22 @@ public class MoveTaskCommandHandler : ICommandHandler<MoveTaskCommand, Result<Ta
         if (task == null)
             return Result<TaskDto>.NotFound("Task not found");
 
-        if (!task.CanChangeStatusBy(actorId, actorRole))
+        var access = await _unitOfWork.GetTeamAccessAsync(task.TeamId, actorId, cancellationToken);
+        if (access is null)
+            return Result<TaskDto>.Forbidden(TeamAccessExtensions.NotTeamMemberMessage);
+        if (access.Value.IsSuspended)
+            return Result<TaskDto>.Forbidden(TeamAccessExtensions.SuspendedMessage(access.Value.SuspensionReason));
+
+        if (!task.CanChangeStatusBy(actorId, access.Value.Role))
             return Result<TaskDto>.Forbidden(
-                "Only the task's creator, its assignee, a Manager or an Admin can move this task.");
+                "Only the task's creator, its assignee, a team Manager or a team Admin can move this task.");
 
         var previousStatus = task.Status;
 
-        // Both columns, tracked, without the task itself: only rows whose position changes are written.
+        // Strictly scoped to task.TeamId so column ordering never leaks across teams.
         var others = (await _unitOfWork.TasksItems.FindAsync(
-            t => t.Id != task.Id && (t.Status == status || t.Status == previousStatus), cancellationToken)).ToList();
+            t => t.TeamId == task.TeamId && t.Id != task.Id && (t.Status == status || t.Status == previousStatus),
+            cancellationToken)).ToList();
 
         var target = others.Where(t => t.Status == status).InBoardOrder();
         var index = target.Count;
@@ -66,7 +71,6 @@ public class MoveTaskCommandHandler : ICommandHandler<MoveTaskCommand, Result<Ta
 
         if (status != previousStatus)
         {
-            // Close the hole the task left in its old column.
             others.Where(t => t.Status == previousStatus).InBoardOrder().Renumber();
             await _taskNotifications.StatusChangedAsync(actorId, task, cancellationToken);
         }

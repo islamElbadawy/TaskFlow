@@ -44,6 +44,7 @@ export class BoardStore {
   private readonly i18n = inject(TranslationService);
   private readonly announcer = inject(LiveAnnouncer);
 
+  private readonly _teamId = signal<string | null>(null);
   private readonly _columns = signal<BoardColumns>(emptyBoardColumns());
   private readonly _meta = signal<Record<TaskStatus, ColumnMeta>>(initialMeta());
   private readonly _filters = signal<BoardFilters>({});
@@ -72,8 +73,10 @@ export class BoardStore {
     );
   });
 
-  load(filters: BoardFilters = this._filters(), silent = false): void {
+  load(teamId: string | null = this._teamId(), filters: BoardFilters = this._filters(), silent = false): void {
+    if (!teamId) return;
     this.loadSub?.unsubscribe();
+    this._teamId.set(teamId);
     this._filters.set(filters);
     if (!silent) {
       this._loading.set(true);
@@ -87,9 +90,9 @@ export class BoardStore {
     };
 
     this.loadSub = forkJoin({
-      todo: this.boardApi.loadColumn('Todo', query),
-      inProgress: this.boardApi.loadColumn('InProgress', query),
-      done: this.boardApi.loadColumn('Done', query),
+      todo: this.boardApi.loadColumn(teamId, 'Todo', query),
+      inProgress: this.boardApi.loadColumn(teamId, 'InProgress', query),
+      done: this.boardApi.loadColumn(teamId, 'Done', query),
     })
       .pipe(finalize(() => this._loading.set(false)))
       .subscribe({
@@ -127,8 +130,9 @@ export class BoardStore {
   }
 
   loadMore(status: TaskStatus): void {
+    const teamId = this._teamId();
     const colMeta = this._meta()[status];
-    if (!colMeta.hasNextPage || colMeta.loadingMore) return;
+    if (!teamId || !colMeta.hasNextPage || colMeta.loadingMore) return;
 
     this._meta.update((m) => ({
       ...m,
@@ -136,7 +140,7 @@ export class BoardStore {
     }));
 
     this.boardApi
-      .loadColumn(status, {
+      .loadColumn(teamId, status, {
         ...this._filters(),
         page: colMeta.page + 1,
         pageSize: LIMITS.BOARD_PAGE_SIZE,

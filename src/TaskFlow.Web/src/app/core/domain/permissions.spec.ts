@@ -1,84 +1,86 @@
-import { User } from '../api/models';
+import { TeamMember, TeamRole } from '../api/models';
 import {
   canCreateTask,
-  canDeactivateUser,
   canDeleteComment,
   canDeleteTask,
   canEditComment,
   canEditTask,
+  canFilterByAssignee,
+  canManageTeam,
   canMoveTask,
-  isLastActiveAdmin,
+  isLastActiveTeamAdmin,
 } from './permissions';
 
-const makeUser = (id: string, role: User['role'], isActive = true): User => ({
-  id,
-  firstName: role,
-  lastName: 'User',
-  fullName: `${role} User`,
-  email: `${id}@taskflow.dev`,
+const makeMember = (
+  userId: string,
+  role: TeamRole,
+  isActive = true,
+): Pick<TeamMember, 'userId' | 'role' | 'isActive'> => ({
+  userId,
   role,
   isActive,
-  createdAt: '2026-11-01T00:00:00Z',
 });
 
-describe('permissions', () => {
-  const admin = makeUser('a1', 'Admin');
-  const manager = makeUser('m1', 'Manager');
-  const creator = makeUser('u1', 'User');
-  const assignee = makeUser('u2', 'User');
-  const outsider = makeUser('u3', 'User');
-  const task = { createdById: creator.id, assignedToId: assignee.id };
+describe('permissions (team-scoped)', () => {
+  const admin = makeMember('a1', 'Admin');
+  const manager = makeMember('m1', 'Manager');
+  const creator = makeMember('u1', 'Member');
+  const assignee = makeMember('u2', 'Member');
+  const outsider = makeMember('u3', 'Member');
+  const task = { createdById: creator.userId, assignedToId: assignee.userId };
 
-  it('allows only Manager and Admin to create a task', () => {
-    expect(canCreateTask(admin)).toBe(true);
-    expect(canCreateTask(manager)).toBe(true);
-    expect(canCreateTask(creator)).toBe(false);
-    expect(canCreateTask(outsider)).toBe(false);
+  it('allows only team Manager and Admin to create tasks and filter by assignee', () => {
+    expect(canCreateTask('Admin')).toBe(true);
+    expect(canCreateTask('Manager')).toBe(true);
+    expect(canCreateTask('Member')).toBe(false);
     expect(canCreateTask(null)).toBe(false);
+
+    expect(canFilterByAssignee('Admin')).toBe(true);
+    expect(canFilterByAssignee('Manager')).toBe(true);
+    expect(canFilterByAssignee('Member')).toBe(false);
+    expect(canManageTeam('Admin')).toBe(true);
+    expect(canManageTeam('Manager')).toBe(false);
   });
 
-  it('allows creator, Manager, and Admin to edit a task', () => {
-    expect(canEditTask(task, creator)).toBe(true);
-    expect(canEditTask(task, manager)).toBe(true);
-    expect(canEditTask(task, admin)).toBe(true);
-    expect(canEditTask(task, assignee)).toBe(false);
-    expect(canEditTask(task, outsider)).toBe(false);
-    expect(canEditTask(task, null)).toBe(false);
+  it('allows creator, team Manager, and team Admin to edit a task', () => {
+    expect(canEditTask(task, creator.userId, 'Member')).toBe(true);
+    expect(canEditTask(task, manager.userId, 'Manager')).toBe(true);
+    expect(canEditTask(task, admin.userId, 'Admin')).toBe(true);
+    expect(canEditTask(task, assignee.userId, 'Member')).toBe(false);
+    expect(canEditTask(task, outsider.userId, 'Member')).toBe(false);
+    expect(canEditTask(task, null, 'Admin')).toBe(false);
+    expect(canEditTask(task, admin.userId, null)).toBe(false);
   });
 
   it('allows assignee to move a task in addition to editors', () => {
-    expect(canMoveTask(task, assignee)).toBe(true);
-    expect(canMoveTask(task, creator)).toBe(true);
-    expect(canMoveTask(task, manager)).toBe(true);
-    expect(canMoveTask(task, admin)).toBe(true);
-    expect(canMoveTask(task, outsider)).toBe(false);
+    expect(canMoveTask(task, assignee.userId, 'Member')).toBe(true);
+    expect(canMoveTask(task, creator.userId, 'Member')).toBe(true);
+    expect(canMoveTask(task, manager.userId, 'Manager')).toBe(true);
+    expect(canMoveTask(task, admin.userId, 'Admin')).toBe(true);
+    expect(canMoveTask(task, outsider.userId, 'Member')).toBe(false);
   });
 
-  it('allows only creator and Admin to delete a task', () => {
-    expect(canDeleteTask(task, creator)).toBe(true);
-    expect(canDeleteTask(task, admin)).toBe(true);
-    expect(canDeleteTask(task, manager)).toBe(false);
-    expect(canDeleteTask(task, assignee)).toBe(false);
+  it('allows only creator and team Admin to delete a task', () => {
+    expect(canDeleteTask(task, creator.userId, 'Member')).toBe(true);
+    expect(canDeleteTask(task, admin.userId, 'Admin')).toBe(true);
+    expect(canDeleteTask(task, manager.userId, 'Manager')).toBe(false);
+    expect(canDeleteTask(task, assignee.userId, 'Member')).toBe(false);
   });
 
-  it('enforces comment edit (author only) and delete (author or Admin)', () => {
-    const comment = { userId: creator.id };
-    expect(canEditComment(comment, creator)).toBe(true);
-    expect(canEditComment(comment, admin)).toBe(false);
-    expect(canDeleteComment(comment, creator)).toBe(true);
-    expect(canDeleteComment(comment, admin)).toBe(true);
-    expect(canDeleteComment(comment, manager)).toBe(false);
+  it('enforces comment edit (author only) and delete (author or team Admin)', () => {
+    const comment = { userId: creator.userId };
+    expect(canEditComment(comment, creator.userId)).toBe(true);
+    expect(canEditComment(comment, admin.userId)).toBe(false);
+    expect(canDeleteComment(comment, creator.userId, 'Member')).toBe(true);
+    expect(canDeleteComment(comment, admin.userId, 'Admin')).toBe(true);
+    expect(canDeleteComment(comment, manager.userId, 'Manager')).toBe(false);
   });
 
-  it('enforces last active Admin and self-deactivation rules', () => {
+  it('enforces last active team Admin rule', () => {
     const all = [admin, manager, creator];
-    expect(isLastActiveAdmin(admin, all)).toBe(true);
-    expect(canDeactivateUser(admin, admin, all)).toBe(false);
-    expect(canDeactivateUser(manager, admin, all)).toBe(true);
-    expect(canDeactivateUser(manager, manager, all)).toBe(false);
-
-    const admin2 = makeUser('a2', 'Admin');
-    expect(isLastActiveAdmin(admin, [...all, admin2])).toBe(false);
-    expect(canDeactivateUser(admin2, admin, [...all, admin2])).toBe(true);
+    expect(isLastActiveTeamAdmin(admin, all)).toBe(true);
+    expect(isLastActiveTeamAdmin(manager, all)).toBe(false);
+    expect(isLastActiveTeamAdmin(admin, [...all, makeMember('a2', 'Admin')])).toBe(false);
+    expect(isLastActiveTeamAdmin(admin, [...all, makeMember('a2', 'Admin', false)])).toBe(true);
   });
 });

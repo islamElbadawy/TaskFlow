@@ -28,7 +28,10 @@ export function formatNotificationMessage(
     const quoteStart = msg.indexOf('"');
     const prefix = msg.slice(0, quoteStart).trim();
     const actor = prefix
-      .replace(/\s+(assigned you|updated|completed|marked|commented on|moved)$/i, '')
+      .replace(
+        /\s+(assigned you|updated|completed|marked|commented on|moved|added you to|changed your role in)$/i,
+        '',
+      )
       .trim();
 
     if (actor) {
@@ -41,6 +44,10 @@ export function formatNotificationMessage(
           return dict.notifCompleted(actor, quoted);
         case 'CommentAdded':
           return dict.notifComment(actor, quoted);
+        case 'TeamMemberAdded':
+          return dict.notifTeamMemberAdded(actor, quoted);
+        case 'TeamRoleChanged':
+          return dict.notifTeamRoleChanged(actor, quoted);
       }
     }
   }

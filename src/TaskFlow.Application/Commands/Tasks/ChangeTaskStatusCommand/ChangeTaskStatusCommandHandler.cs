@@ -9,7 +9,7 @@ using TaskFlow.Domain.Interfaces;
 
 namespace TaskFlow.Application.Commands.Tasks;
 
-/// <summary>Creator, assignee, Manager or Admin may change the status.</summary>
+/// <summary>Creator, assignee, team Manager or team Admin may change the status.</summary>
 public class ChangeTaskStatusCommandHandler : ICommandHandler<ChangeTaskStatusCommand, Result<TaskDto>>
 {
     private readonly IUnitOfWork _unitOfWork;
@@ -26,7 +26,7 @@ public class ChangeTaskStatusCommandHandler : ICommandHandler<ChangeTaskStatusCo
 
     public async Task<Result<TaskDto>> HandleAsync(ChangeTaskStatusCommand command, CancellationToken cancellationToken)
     {
-        if (!_currentUserService.TryGetActor(out var actorId, out var actorRole))
+        if (!_currentUserService.TryGetUserId(out var actorId))
             return Result<TaskDto>.Unauthorized(CurrentUserExtensions.NoActorMessage);
 
         if (!Enum.TryParse<TaskItemStatus>(command.Status, true, out var status) || !Enum.IsDefined(status))
@@ -36,14 +36,19 @@ public class ChangeTaskStatusCommandHandler : ICommandHandler<ChangeTaskStatusCo
         if (task == null)
             return Result<TaskDto>.NotFound("Task not found");
 
-        if (!task.CanChangeStatusBy(actorId, actorRole))
-            return Result<TaskDto>.Forbidden(
-                "Only the task's creator, its assignee, a Manager or an Admin can change its status.");
+        var access = await _unitOfWork.GetTeamAccessAsync(task.TeamId, actorId, cancellationToken);
+        if (access is null)
+            return Result<TaskDto>.Forbidden(TeamAccessExtensions.NotTeamMemberMessage);
+        if (access.Value.IsSuspended)
+            return Result<TaskDto>.Forbidden(TeamAccessExtensions.SuspendedMessage(access.Value.SuspensionReason));
 
-        // A real change moves the task to the bottom of its new column; the same status changes nothing.
+        if (!task.CanChangeStatusBy(actorId, access.Value.Role))
+            return Result<TaskDto>.Forbidden(
+                "Only the task's creator, its assignee, a team Manager or a team Admin can change its status.");
+
         if (status != task.Status)
         {
-            task.MoveTo(status, await _unitOfWork.TasksItems.NextPositionAsync(status, cancellationToken));
+            task.MoveTo(status, await _unitOfWork.TasksItems.NextPositionAsync(task.TeamId, status, cancellationToken));
             await _taskNotifications.StatusChangedAsync(actorId, task, cancellationToken);
         }
 

@@ -5,17 +5,18 @@ import { Paginated, Task, TaskListItem, TaskStatus } from './models';
 import { TaskQueryParams, TasksApi } from './tasks.api';
 
 /**
- * Board-specific API facade using the position contract (`sort=position` and `PATCH /api/tasks/{id}/move`).
+ * Board-specific API facade scoped to a team (`GET /api/teams/{teamId}/tasks?sort=position`).
  */
 @Injectable({ providedIn: 'root' })
 export class BoardApi {
   private readonly tasksApi = inject(TasksApi);
 
   loadColumn(
+    teamId: string,
     status: TaskStatus,
     filters: Omit<TaskQueryParams, 'status' | 'sort'>,
   ): Observable<Paginated<TaskListItem>> {
-    return this.tasksApi.list({
+    return this.tasksApi.list(teamId, {
       ...filters,
       status,
       sort: 'position',

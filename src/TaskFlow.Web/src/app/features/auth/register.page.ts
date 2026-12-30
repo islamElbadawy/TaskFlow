@@ -12,6 +12,7 @@ import { StaggerDirective } from '../../shared/motion/stagger.directive';
 import { AppButton } from '../../shared/ui/button';
 import { AppPrefs } from '../../shared/ui/prefs';
 import { AuthBrandPanel } from './components/auth-brand-panel';
+import { GoogleSignInButton } from './components/google-signin-button';
 
 interface RegisterModel {
   firstName: string;
@@ -25,6 +26,7 @@ interface RegisterModel {
   selector: 'app-register-page',
   imports: [
     AuthBrandPanel,
+    GoogleSignInButton,
     AppPrefs,
     AppButton,
     FormField,
@@ -166,6 +168,12 @@ interface RegisterModel {
             </app-button>
           </div>
 
+          <app-google-signin-button
+            mode="signup"
+            [disabled]="submitting() || cooldown() > 0"
+            (credential)="onGoogleCredential($event)"
+          />
+
           <p class="text-center text-slate mt-6 text-[14px]">
             {{ i18n.t('haveAccount') }}
             <a routerLink="/login" class="text-flow font-bold hover:underline">
@@ -282,6 +290,33 @@ export class RegisterPage implements OnDestroy {
           },
         });
     });
+  }
+
+  protected onGoogleCredential(idToken: string): void {
+    if (this.submitting() || this.cooldown() > 0) return;
+    this.submitting.set(true);
+    this.rawBannerError.set(null);
+
+    this.auth
+      .loginWithGoogle(idToken)
+      .pipe(finalize(() => this.submitting.set(false)))
+      .subscribe({
+        next: () => {
+          this.toast.info(this.i18n.t('welcomeToast'));
+          void this.router.navigate(['/dashboard']);
+        },
+        error: (err: unknown) => {
+          if (err instanceof ApiError && err.status === 429) {
+            this.startCooldown(err.retryAfterSeconds ?? 60);
+          } else {
+            this.rawBannerError.set(
+              err instanceof ApiError && err.detail
+                ? err.detail
+                : this.i18n.t('googleSignInFailed'),
+            );
+          }
+        },
+      });
   }
 
   private startCooldown(seconds: number): void {

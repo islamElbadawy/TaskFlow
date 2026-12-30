@@ -155,18 +155,29 @@ app.MapHub<NotificationHub>("/hubs/notifications");
 // (dotnet ef database update / a migration bundle) and are never seeded.
 // Opt-in reset, Development only: drops the database, re-applies migrations and reseeds, e.g.
 //   dotnet run -- --Seed:ResetDatabase=true
-if (app.Environment.IsDevelopment())
+using (var scope = app.Services.CreateScope())
 {
-    using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<TaskFlow.Infrastructure.Data.Context.ApplicationDbContext>();
-    var seeder = scope.ServiceProvider.GetRequiredService<TaskFlow.Infrastructure.Data.Seeding.DataSeeder>();
 
-    var resetDatabase = app.Configuration.GetValue<bool>("Seed:ResetDatabase");
-    if (resetDatabase)
+    if (app.Environment.IsDevelopment() && app.Configuration.GetValue<bool>("Seed:ResetDatabase"))
         await db.Database.EnsureDeletedAsync();
 
     await db.Database.MigrateAsync();
-    await seeder.SeedAsync();
+
+    if (app.Environment.IsDevelopment())
+    {
+        var seeder = scope.ServiceProvider.GetRequiredService<TaskFlow.Infrastructure.Data.Seeding.DataSeeder>();
+        await seeder.SeedAsync();
+    }
+
+    // Optional: promote an existing account to Super Admin on startup in any environment.
+    var superAdminEmail = app.Configuration["SUPER_ADMIN_EMAIL"]?.Trim().ToLowerInvariant();
+    if (!string.IsNullOrEmpty(superAdminEmail))
+    {
+        await db.Users
+            .Where(u => u.Email == superAdminEmail && !u.IsSuperAdmin)
+            .ExecuteUpdateAsync(s => s.SetProperty(u => u.IsSuperAdmin, true));
+    }
 }
 
 app.Run();

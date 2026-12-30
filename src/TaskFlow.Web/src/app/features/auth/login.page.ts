@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, OnDestroy, computed, inject, signal } from '@angular/core';
 import { FormField, email, form, required, submit } from '@angular/forms/signals';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { LucideCircleX, LucideClock, LucideEye, LucideEyeOff } from '@lucide/angular';
+import { LucideCheckCircle2, LucideCircleX, LucideClock, LucideEye, LucideEyeOff } from '@lucide/angular';
 import { finalize } from 'rxjs';
 import { AuthStore } from '../../core/auth/auth.store';
 import { ApiError } from '../../core/http/api-error';
@@ -10,6 +10,7 @@ import { StaggerDirective } from '../../shared/motion/stagger.directive';
 import { AppButton } from '../../shared/ui/button';
 import { AppPrefs } from '../../shared/ui/prefs';
 import { AuthBrandPanel } from './components/auth-brand-panel';
+import { GoogleSignInButton } from './components/google-signin-button';
 
 interface LoginModel {
   email: string;
@@ -20,11 +21,13 @@ interface LoginModel {
   selector: 'app-login-page',
   imports: [
     AuthBrandPanel,
+    GoogleSignInButton,
     AppPrefs,
     AppButton,
     FormField,
     RouterLink,
     StaggerDirective,
+    LucideCheckCircle2,
     LucideClock,
     LucideCircleX,
     LucideEye,
@@ -43,6 +46,21 @@ interface LoginModel {
         <form class="w-full max-w-sm" appStagger novalidate (submit)="onSubmit($event)">
           <h1 class="display text-3xl font-extrabold" tabindex="-1">{{ i18n.t('logIn') }}</h1>
           <p class="text-slate mt-1">{{ i18n.t('welcomeSub') }}</p>
+
+          @if (passwordResetDone()) {
+            <div
+              class="mt-6 flex gap-2.5 items-start rounded-xl bg-flow-soft text-flow px-3.5 py-3 text-[14px] font-bold"
+              role="status"
+            >
+              <svg
+                lucideCheckCircle2
+                class="size-5 shrink-0 mt-0.5"
+                [strokeWidth]="1.8"
+                aria-hidden="true"
+              ></svg>
+              <span>{{ i18n.t('passwordResetSuccess') }}</span>
+            </div>
+          }
 
           @if (sessionEnded()) {
             <div
@@ -97,9 +115,14 @@ interface LoginModel {
           </div>
 
           <div class="mt-5">
-            <label class="block font-bold text-[14px] mb-1.5" for="login-password">
-              {{ i18n.t('password') }}
-            </label>
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="block font-bold text-[14px]" for="login-password">
+                {{ i18n.t('password') }}
+              </label>
+              <a routerLink="/forgot-password" class="text-[13px] font-bold text-flow hover:underline">
+                {{ i18n.t('forgotPassword') }}
+              </a>
+            </div>
             <div class="relative">
               <input
                 id="login-password"
@@ -146,6 +169,12 @@ interface LoginModel {
             </app-button>
           </div>
 
+          <app-google-signin-button
+            mode="signin"
+            [disabled]="submitting() || cooldown() > 0"
+            (credential)="onGoogleCredential($event)"
+          />
+
           <p class="text-center text-slate mt-6 text-[14px]">
             {{ i18n.t('newHere') }}
             <a routerLink="/register" class="text-flow font-bold hover:underline">
@@ -178,6 +207,10 @@ export class LoginPage implements OnDestroy {
 
   protected readonly sessionEnded = computed(
     () => this.route.snapshot.queryParamMap.get('reason') === 'session',
+  );
+
+  protected readonly passwordResetDone = computed(
+    () => this.route.snapshot.queryParamMap.get('reason') === 'reset',
   );
 
   protected readonly formError = computed(() => {
@@ -231,6 +264,38 @@ export class LoginPage implements OnDestroy {
           },
         });
     });
+  }
+
+  protected onGoogleCredential(idToken: string): void {
+    if (this.submitting() || this.cooldown() > 0) return;
+    this.submitting.set(true);
+    this.rawError.set(null);
+
+    this.auth
+      .loginWithGoogle(idToken)
+      .pipe(finalize(() => this.submitting.set(false)))
+      .subscribe({
+        next: () => {
+          const returnUrl = this.route.snapshot.queryParamMap.get('returnUrl');
+          const safeTarget =
+            returnUrl && returnUrl.startsWith('/') && !returnUrl.startsWith('//')
+              ? returnUrl
+              : '/dashboard';
+          void this.router.navigateByUrl(safeTarget);
+        },
+        error: (err: unknown) => {
+          this.shakeTick.update((v) => v + 1);
+          if (err instanceof ApiError && err.status === 429) {
+            this.startCooldown(err.retryAfterSeconds ?? 60);
+          } else {
+            this.rawError.set(
+              err instanceof ApiError && err.detail
+                ? err.detail
+                : this.i18n.t('googleSignInFailed'),
+            );
+          }
+        },
+      });
   }
 
   private startCooldown(seconds: number): void {

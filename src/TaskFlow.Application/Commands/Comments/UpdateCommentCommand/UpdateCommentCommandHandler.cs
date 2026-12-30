@@ -7,7 +7,7 @@ using TaskFlow.Domain.Interfaces;
 
 namespace TaskFlow.Application.Commands.Comments;
 
-/// <summary>Only the author may edit a comment (not even an Admin, so nobody can put words in someone's mouth).</summary>
+/// <summary>Only the author (still in the task's team) may edit a comment.</summary>
 public class UpdateCommentCommandHandler : ICommandHandler<UpdateCommentCommand, Result<CommentDto>>
 {
     private readonly IUnitOfWork _unitOfWork;
@@ -21,12 +21,20 @@ public class UpdateCommentCommandHandler : ICommandHandler<UpdateCommentCommand,
 
     public async Task<Result<CommentDto>> HandleAsync(UpdateCommentCommand command, CancellationToken cancellationToken)
     {
-        if (!_currentUserService.TryGetActor(out var actorId, out _))
+        if (!_currentUserService.TryGetUserId(out var actorId))
             return Result<CommentDto>.Unauthorized(CurrentUserExtensions.NoActorMessage);
 
         var comment = await _unitOfWork.Comments.GetByIdAsync(command.CommentId, cancellationToken);
         if (comment == null)
             return Result<CommentDto>.NotFound("Comment not found");
+
+        var teamId = (await _unitOfWork.TasksItems.ListAsync(
+            t => t.Id == comment.TaskId, t => t.TeamId, cancellationToken)).SingleOrDefault();
+        var access = await _unitOfWork.GetTeamAccessAsync(teamId, actorId, cancellationToken);
+        if (access is null)
+            return Result<CommentDto>.Forbidden(TeamAccessExtensions.NotTeamMemberMessage);
+        if (access.Value.IsSuspended)
+            return Result<CommentDto>.Forbidden(TeamAccessExtensions.SuspendedMessage(access.Value.SuspensionReason));
 
         if (!comment.CanBeEditedBy(actorId))
             return Result<CommentDto>.Forbidden("Only the author can edit this comment.");

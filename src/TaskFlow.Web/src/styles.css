@@ -148,9 +148,46 @@ h1[tabindex='-1']:focus {
 }
 
 select {
-  line-height: 1.25;
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  line-height: normal;
   padding-block: 0;
+  padding-inline-end: 2rem;
   vertical-align: middle;
+  cursor: pointer;
+  background-repeat: no-repeat;
+  background-size: 1rem 1rem;
+  background-position: right 0.625rem center;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23586463' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 8 4 4 4-4'/%3E%3C/svg%3E");
+}
+
+[dir='rtl'] select {
+  background-position: left 0.625rem center;
+}
+
+:root[data-theme='dark'] select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%2397a5a3' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 8 4 4 4-4'/%3E%3C/svg%3E");
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) select {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%2397a5a3' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 8 4 4 4-4'/%3E%3C/svg%3E");
+  }
+}
+
+select:disabled {
+  cursor: not-allowed;
+}
+
+select::picker-icon {
+  display: none;
+}
+
+select option {
+  background-color: var(--color-panel);
+  color: var(--color-ink);
 }
 
 /* ---- Motion primitives ---- */

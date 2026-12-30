@@ -23,10 +23,15 @@ public class ApplicationDbContext : DbContext
             .UseSnakeCaseNamingConvention();
 
     public DbSet<User> Users { get; set; }
+    public DbSet<Team> Teams { get; set; }
+    public DbSet<TeamMember> TeamMembers { get; set; }
     public DbSet<TaskItem> Tasks { get; set; }
     public DbSet<Comment> Comments { get; set; }
     public DbSet<Notification> Notifications { get; set; }
     public DbSet<OutboxMessage> OutboxMessages { get; set; }
+    public DbSet<SystemAnnouncement> SystemAnnouncements { get; set; }
+    public DbSet<MediaAsset> MediaAssets { get; set; }
+    public DbSet<PasswordResetToken> PasswordResetTokens { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

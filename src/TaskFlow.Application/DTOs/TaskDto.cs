@@ -2,6 +2,8 @@
 
 public record TaskDto(
     Guid Id,
+    Guid TeamId,
+    string TeamName,
     string Title,
     string Description,
     string Status,
@@ -14,5 +16,7 @@ public record TaskDto(
     string? AssignedToName,
     DateTime CreatedAt,
     DateTime? UpdatedAt,
-    int CommentsCount
+    int CommentsCount,
+    string? AssignedToAvatarUrl = null,
+    string? CreatedByAvatarUrl = null
 );

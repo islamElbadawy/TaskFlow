@@ -1,7 +1,6 @@
 ﻿using System.Security.Claims;
-using TaskFlow.Application.Common.Interfaces;
 using Microsoft.AspNetCore.Http;
-using TaskFlow.Domain.Enums;
+using TaskFlow.Application.Common.Interfaces;
 
 namespace TaskFlow.Infrastructure.Services;
 
@@ -27,9 +26,4 @@ public class CurrentUserService : ICurrentUserService
             return null;
         }
     }
-
-    public UserRole? Role =>
-        Enum.TryParse<UserRole>(User?.FindFirstValue(ClaimTypes.Role), ignoreCase: false, out var role) && Enum.IsDefined(role)
-            ? role
-            : null;
 }

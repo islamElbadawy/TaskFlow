@@ -6,8 +6,11 @@ import { finalize } from 'rxjs';
 import {
   LucideCheck,
   LucideClock,
+  LucideMegaphone,
   LucideMessageSquare,
   LucidePencil,
+  LucideShield,
+  LucideShieldAlert,
   LucideUserPlus,
 } from '@lucide/angular';
 import { LIMITS } from '../../core/api/limits';
@@ -43,6 +46,9 @@ type NoteFilter = 'all' | 'unread' | 'read';
     LucideCheck,
     LucideMessageSquare,
     LucideClock,
+    LucideShield,
+    LucideMegaphone,
+    LucideShieldAlert,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -128,6 +134,21 @@ type NoteFilter = 'all' | 'unread' | 'read';
                         }
                         @case ('DeadlineApproaching') {
                           <svg lucideClock class="size-[18px]" [strokeWidth]="1.8"></svg>
+                        }
+                        @case ('TeamMemberAdded') {
+                          <svg lucideUserPlus class="size-[18px]" [strokeWidth]="1.8"></svg>
+                        }
+                        @case ('TeamRoleChanged') {
+                          <svg lucideShield class="size-[18px]" [strokeWidth]="1.8"></svg>
+                        }
+                        @case ('SystemAnnouncement') {
+                          <svg lucideMegaphone class="size-[18px]" [strokeWidth]="1.8"></svg>
+                        }
+                        @case ('TeamSuspended') {
+                          <svg lucideShieldAlert class="size-[18px] text-heat" [strokeWidth]="1.8"></svg>
+                        }
+                        @case ('TeamReactivated') {
+                          <svg lucideCheck class="size-[18px] text-flow" [strokeWidth]="2"></svg>
                         }
                       }
                     </span>
@@ -225,14 +246,19 @@ export class NotificationsPage {
   }
 
   protected onOpen(item: Notification): void {
+    const hasTarget = Boolean(item.relatedTaskId || item.relatedTeamId);
     this.notificationsStore.markRead(item).subscribe({
       complete: () => {
-        if (!item.relatedTaskId) {
+        if (!hasTarget) {
           this.notifications.reload();
         }
       },
     });
-    if (item.relatedTaskId) {
+    if (item.relatedTeamId && item.relatedTaskId) {
+      void this.router.navigate(['/teams', item.relatedTeamId, 'tasks', item.relatedTaskId]);
+    } else if (item.relatedTeamId) {
+      void this.router.navigate(['/teams', item.relatedTeamId]);
+    } else if (item.relatedTaskId) {
       void this.router.navigate(['/tasks', item.relatedTaskId]);
     }
   }

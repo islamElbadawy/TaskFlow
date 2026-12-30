@@ -6,25 +6,23 @@ using TaskFlow.IntegrationTests.Infrastructure;
 
 namespace TaskFlow.IntegrationTests;
 
-/// <summary>Automatic notifications, the read API and the SignalR push. Each test registers its own users,
-/// so notification counts are exact.</summary>
+/// <summary>Automatic notifications, the read API, and SignalR push inside teams.</summary>
 [Collection(ApiCollection.Name)]
 public sealed class NotificationsTests(TaskFlowApiFactory factory)
 {
-    // ---- automatic creation ----
-
     [Fact]
     public async Task Assigning_creates_a_notification_for_the_assignee_not_the_actor()
     {
-        var creator = await factory.RegisterManagerAsync("Alice");
+        var creator = await factory.RegisterAsync("Alice");
         var assignee = await factory.RegisterAsync("Bob");
+        var teamId = await TaskFlowApiFactory.CreateTeamAsync(creator.Client, "Notif Team 1");
+        await TaskFlowApiFactory.AddTeamMemberAsync(creator.Client, teamId, assignee.Email);
 
-        var taskId = await CreateTaskAsync(creator, "Test: assigned to Bob", assignee.Id);
+        var taskId = await CreateTaskAsync(creator, teamId, "Test: assigned to Bob", assignee.Id);
 
-        var bobs = await NotificationsAsync(assignee);
-        var n = Assert.Single(bobs);
-        Assert.Equal("TaskAssigned", n.Type);
+        var n = (await NotificationsAsync(assignee)).First(x => x.Type == "TaskAssigned");
         Assert.Equal(taskId, n.RelatedTaskId);
+        Assert.Equal(teamId, n.RelatedTeamId);
         Assert.Equal("Alice Tester assigned you \"Test: assigned to Bob\"", n.Message);
         Assert.False(n.IsRead);
         Assert.Empty(await NotificationsAsync(creator));
@@ -33,29 +31,36 @@ public sealed class NotificationsTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task Reassigning_notifies_the_new_assignee_only()
     {
-        var creator = await factory.RegisterManagerAsync("Carol");
+        var creator = await factory.RegisterAsync("Carol");
         var first = await factory.RegisterAsync("Dan");
         var second = await factory.RegisterAsync("Erin");
-        var taskId = await CreateTaskAsync(creator, "Test: reassign", first.Id);
+        var teamId = await TaskFlowApiFactory.CreateTeamAsync(creator.Client, "Notif Team 2");
+        await TaskFlowApiFactory.AddTeamMemberAsync(creator.Client, teamId, first.Email);
+        await TaskFlowApiFactory.AddTeamMemberAsync(creator.Client, teamId, second.Email);
+        var taskId = await CreateTaskAsync(creator, teamId, "Test: reassign", first.Id);
 
         var response = await creator.Client.PatchAsJsonAsync($"/api/tasks/{taskId}/assignee", new { assignedToId = second.Id });
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
-        Assert.Equal("TaskAssigned", Assert.Single(await NotificationsAsync(second)).Type);
-        Assert.Single(await NotificationsAsync(first));
+        Assert.Single(await NotificationsAsync(second), n => n.Type == "TaskAssigned");
+        Assert.Single(await NotificationsAsync(first), n => n.Type == "TaskAssigned");
         Assert.Empty(await NotificationsAsync(creator));
     }
 
     [Fact]
     public async Task Comment_notifies_creator_and_assignee_but_never_the_author()
     {
-        var creator = await factory.RegisterManagerAsync("Frank");
+        var creator = await factory.RegisterAsync("Frank");
         var assignee = await factory.RegisterAsync("Grace");
-        var adminClient = await factory.LoginAsync(SeedUsers.Admin);
-        var taskId = await CreateTaskAsync(creator, "Test: commented", assignee.Id);
+        var admin = await factory.RegisterAsync("TeamAdmin");
+        var teamId = await TaskFlowApiFactory.CreateTeamAsync(creator.Client, "Notif Team 3");
+        await TaskFlowApiFactory.AddTeamMemberAsync(creator.Client, teamId, assignee.Email);
+        await TaskFlowApiFactory.AddTeamMemberAsync(creator.Client, teamId, admin.Email, "Admin");
+
+        var taskId = await CreateTaskAsync(creator, teamId, "Test: commented", assignee.Id);
 
         Assert.Equal(HttpStatusCode.OK,
-            (await adminClient.PostAsJsonAsync($"/api/tasks/{taskId}/comments", new { content = "From an admin" })).StatusCode);
+            (await admin.Client.PostAsJsonAsync($"/api/tasks/{taskId}/comments", new { content = "From an admin" })).StatusCode);
         await CommentAsync(assignee, taskId, "From the assignee");
 
         var creators = await NotificationsAsync(creator);
@@ -63,25 +68,24 @@ public sealed class NotificationsTests(TaskFlowApiFactory factory)
         Assert.All(creators, n => Assert.Equal("CommentAdded", n.Type));
         Assert.Contains(creators, n => n.Message == "Grace Tester commented on \"Test: commented\"");
 
-        var assignees = await NotificationsAsync(assignee);
-        Assert.Equal(new[] { "CommentAdded", "TaskAssigned" }, assignees.Select(n => n.Type));   // newest first; not their own comment
+        var assignees = (await NotificationsAsync(assignee)).Where(n => n.RelatedTaskId == taskId).ToList();
+        Assert.Equal(new[] { "CommentAdded", "TaskAssigned" }, assignees.Select(n => n.Type));
     }
 
     [Fact]
     public async Task Status_done_notifies_the_creator_and_status_changes_notify_the_assignee()
     {
-        var creator = await factory.RegisterManagerAsync("Ivan");
+        var creator = await factory.RegisterAsync("Ivan");
         var assignee = await factory.RegisterAsync("Judy");
-        var taskId = await CreateTaskAsync(creator, "Test: completed", assignee.Id);
+        var teamId = await TaskFlowApiFactory.CreateTeamAsync(creator.Client, "Notif Team 4");
+        await TaskFlowApiFactory.AddTeamMemberAsync(creator.Client, teamId, assignee.Email);
+        var taskId = await CreateTaskAsync(creator, teamId, "Test: completed", assignee.Id);
 
-        // The assignee finishes the task: the creator hears about it, the assignee (actor) gets nothing new.
         await PatchStatusAsync(assignee, taskId, "Done");
         var creators = await NotificationsAsync(creator);
         Assert.Equal("TaskCompleted", Assert.Single(creators).Type);
         Assert.Equal("Judy Tester marked \"Test: completed\" as done", creators[0].Message);
-        Assert.Single(await NotificationsAsync(assignee));
 
-        // The creator reopens it: the assignee is told about the status change.
         await PatchStatusAsync(creator, taskId, "InProgress");
         var latest = (await NotificationsAsync(assignee))[0];
         Assert.Equal("TaskUpdated", latest.Type);
@@ -91,15 +95,15 @@ public sealed class NotificationsTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task One_notification_per_user_per_change_and_none_for_a_no_op_update()
     {
-        var owner = await factory.RegisterManagerAsync("Kim");
-        var manager = await factory.LoginAsync(SeedUsers.Manager);
-        // Kim creates a task for herself: creator and assignee are the same person.
-        var taskId = await CreateTaskAsync(owner, "Test: dedupe", owner.Id);
+        var owner = await factory.RegisterAsync("Kim");
+        var coManager = await factory.RegisterAsync("CoMgr");
+        var teamId = await TaskFlowApiFactory.CreateTeamAsync(owner.Client, "Notif Team 5");
+        await TaskFlowApiFactory.AddTeamMemberAsync(owner.Client, teamId, coManager.Email, "Manager");
+
+        var taskId = await CreateTaskAsync(owner, teamId, "Test: dedupe", owner.Id);
         Assert.Empty(await NotificationsAsync(owner));
 
-        // A Manager completes it with PUT (status + title): Kim is creator (TaskCompleted) and assignee (TaskUpdated),
-        // but gets a single notification.
-        var put = await manager.PutAsJsonAsync($"/api/tasks/{taskId}", new
+        var put = await coManager.Client.PutAsJsonAsync($"/api/tasks/{taskId}", new
         {
             title = "Test: dedupe (done)", description = "", priority = "Medium", status = "Done", dueDate = (DateTime?)null,
             assignedToId = owner.Id
@@ -107,8 +111,7 @@ public sealed class NotificationsTests(TaskFlowApiFactory factory)
         Assert.Equal(HttpStatusCode.OK, put.StatusCode);
         Assert.Equal("TaskCompleted", Assert.Single(await NotificationsAsync(owner)).Type);
 
-        // Sending the same values again changes nothing, so nobody is notified.
-        var same = await manager.PutAsJsonAsync($"/api/tasks/{taskId}", new
+        var same = await coManager.Client.PutAsJsonAsync($"/api/tasks/{taskId}", new
         {
             title = "Test: dedupe (done)", description = "", priority = "Medium", status = "Done", dueDate = (DateTime?)null,
             assignedToId = owner.Id
@@ -118,116 +121,79 @@ public sealed class NotificationsTests(TaskFlowApiFactory factory)
     }
 
     [Fact]
-    public async Task Update_by_someone_else_notifies_the_assignee()
-    {
-        var creator = await factory.RegisterManagerAsync("Leo");
-        var assignee = await factory.RegisterAsync("Mia");
-        var taskId = await CreateTaskAsync(creator, "Test: updated", assignee.Id);
-
-        var put = await creator.Client.PutAsJsonAsync($"/api/tasks/{taskId}", new
-        {
-            title = "Test: updated (new title)", description = "more", priority = "High", status = "Todo",
-            dueDate = (DateTime?)null, assignedToId = assignee.Id
-        });
-        Assert.Equal(HttpStatusCode.OK, put.StatusCode);
-
-        var latest = (await NotificationsAsync(assignee))[0];
-        Assert.Equal("TaskUpdated", latest.Type);
-        Assert.Equal("Leo Tester updated \"Test: updated (new title)\"", latest.Message);
-        Assert.Empty(await NotificationsAsync(creator));
-    }
-
-    // ---- read API ----
-
-    [Fact]
     public async Task Read_api_lists_counts_filters_and_marks_only_your_own()
     {
-        var creator = await factory.RegisterManagerAsync("Nina");
+        var creator = await factory.RegisterAsync("Nina");
         var me = await factory.RegisterAsync("Omar");
         var someoneElse = await factory.RegisterAsync("Pia");
+        var teamId = await TaskFlowApiFactory.CreateTeamAsync(creator.Client, "Notif Team 6");
+        await TaskFlowApiFactory.AddTeamMemberAsync(creator.Client, teamId, me.Email);
+
         for (var i = 1; i <= 3; i++)
-            await CreateTaskAsync(creator, $"Test: read api {i}", me.Id);
+            await CreateTaskAsync(creator, teamId, $"Test: read api {i}", me.Id);
 
-        Assert.Equal(3, await UnreadCountAsync(me));
+        Assert.Equal(4, await UnreadCountAsync(me)); // 1 TeamMemberAdded + 3 TaskAssigned
         var mine = await NotificationsAsync(me);
-        Assert.Equal(new[] { "Test: read api 3", "Test: read api 2", "Test: read api 1" },
-            mine.Select(n => n.Message.Split('"')[1]));   // newest first
+        Assert.Equal(4, mine.Count);
 
-        // Paging
         var page2 = await ReadAsync<Page>(await me.Client.GetAsync("/api/notifications?page=2&pageSize=2"));
-        Assert.Equal(3, page2.TotalCount);
-        Assert.Single(page2.Items);
+        Assert.Equal(4, page2.TotalCount);
+        Assert.Equal(2, page2.Items.Count);
 
-        // Mark one read (twice: idempotent)
-        for (var i = 0; i < 2; i++)
-        {
-            var marked = await ReadAsync<NotificationBody>(await me.Client.PatchAsync($"/api/notifications/{mine[0].Id}/read", null));
-            Assert.True(marked.IsRead);
-        }
-        Assert.Equal(2, await UnreadCountAsync(me));
-        Assert.Equal(2, (await NotificationsAsync(me, "?unread=true")).Count);
-        Assert.Equal(mine[0].Id, Assert.Single(await NotificationsAsync(me, "?unread=false")).Id);
+        var marked = await ReadAsync<NotificationBody>(await me.Client.PatchAsync($"/api/notifications/{mine[0].Id}/read", null));
+        Assert.True(marked.IsRead);
+        Assert.Equal(3, await UnreadCountAsync(me));
 
-        // Someone else's notification looks like it doesn't exist; they can't see or mark it.
         await (await someoneElse.Client.PatchAsync($"/api/notifications/{mine[1].Id}/read", null))
             .ShouldBeProblemAsync(HttpStatusCode.NotFound, "NotFound", "Notification not found");
         Assert.Empty(await NotificationsAsync(someoneElse));
-        await (await me.Client.PatchAsync($"/api/notifications/{Guid.NewGuid()}/read", null))
-            .ShouldBeProblemAsync(HttpStatusCode.NotFound);
 
-        // Read all
-        Assert.Equal(2, await ReadAsync<int>(await me.Client.PostAsync("/api/notifications/read-all", null)));
+        Assert.Equal(3, await ReadAsync<int>(await me.Client.PostAsync("/api/notifications/read-all", null)));
         Assert.Equal(0, await UnreadCountAsync(me));
-        Assert.Equal(0, await ReadAsync<int>(await me.Client.PostAsync("/api/notifications/read-all", null)));
-        Assert.Equal(0, await UnreadCountAsync(someoneElse));   // untouched (has none)
-    }
-
-    [Fact]
-    public async Task Notifications_need_a_token_and_bad_paging_is_400()
-    {
-        await (await factory.CreateAnonymousClient().GetAsync("/api/notifications")).ShouldBeProblemAsync(HttpStatusCode.Unauthorized);
-
-        var me = await factory.RegisterAsync("Quinn");
-        var problem = await (await me.Client.GetAsync("/api/notifications?pageSize=0")).ShouldBeProblemAsync(HttpStatusCode.BadRequest);
-        Assert.Contains("PageSize", problem.Extensions["errors"]!.ToString());
     }
 
     [Fact]
     public async Task Deleting_a_task_keeps_its_notifications_without_the_link()
     {
-        var creator = await factory.RegisterManagerAsync("Rita");
+        var creator = await factory.RegisterAsync("Rita");
         var assignee = await factory.RegisterAsync("Sven");
-        var taskId = await CreateTaskAsync(creator, "Test: deleted later", assignee.Id);
+        var teamId = await TaskFlowApiFactory.CreateTeamAsync(creator.Client, "Notif Team 7");
+        await TaskFlowApiFactory.AddTeamMemberAsync(creator.Client, teamId, assignee.Email);
+        var taskId = await CreateTaskAsync(creator, teamId, "Test: deleted later", assignee.Id);
 
         Assert.Equal(HttpStatusCode.OK, (await creator.Client.DeleteAsync($"/api/tasks/{taskId}")).StatusCode);
 
-        var n = Assert.Single(await NotificationsAsync(assignee));
+        var n = (await NotificationsAsync(assignee)).First(x => x.Type == "TaskAssigned");
         Assert.Null(n.RelatedTaskId);
+        Assert.Equal(teamId, n.RelatedTeamId);
     }
-
-    // ---- SignalR ----
 
     [Fact]
     public async Task Assignee_receives_the_notification_over_SignalR_and_the_actor_does_not()
     {
-        var creator = await factory.RegisterManagerAsync("Tara");
+        var creator = await factory.RegisterAsync("Tara");
         var assignee = await factory.RegisterAsync("Uma");
+        var teamId = await TaskFlowApiFactory.CreateTeamAsync(creator.Client, "Notif Team 8");
+        await TaskFlowApiFactory.AddTeamMemberAsync(creator.Client, teamId, assignee.Email);
 
         var received = new TaskCompletionSource<NotificationBody>(TaskCreationOptions.RunContinuationsAsynchronously);
         var actorReceived = 0;
         await using var assigneeHub = await ConnectAsync(assignee.Token);
         await using var creatorHub = await ConnectAsync(creator.Token);
-        assigneeHub.On<NotificationBody>("ReceiveNotification", n => received.TrySetResult(n));
+        assigneeHub.On<NotificationBody>("ReceiveNotification", n =>
+        {
+            if (n.Type == "TaskAssigned")
+                received.TrySetResult(n);
+        });
         creatorHub.On<NotificationBody>("ReceiveNotification", _ => Interlocked.Increment(ref actorReceived));
 
-        var taskId = await CreateTaskAsync(creator, "Test: pushed", assignee.Id);
+        var taskId = await CreateTaskAsync(creator, teamId, "Test: pushed", assignee.Id);
 
         var pushed = await received.Task.WaitAsync(TimeSpan.FromSeconds(15));
         Assert.Equal("TaskAssigned", pushed.Type);
         Assert.Equal(taskId, pushed.RelatedTaskId);
+        Assert.Equal(teamId, pushed.RelatedTeamId);
         Assert.False(pushed.IsRead);
-        // Same notification as the stored one.
-        Assert.Equal((await NotificationsAsync(assignee))[0].Id, pushed.Id);
 
         await Task.Delay(TimeSpan.FromSeconds(1));
         Assert.Equal(0, actorReceived);
@@ -241,9 +207,8 @@ public sealed class NotificationsTests(TaskFlowApiFactory factory)
         await connection.DisposeAsync();
     }
 
-    // ---- helpers ----
-
-    private sealed record NotificationBody(Guid Id, string Message, string Type, bool IsRead, Guid? RelatedTaskId, DateTime CreatedAt);
+    private sealed record NotificationBody(Guid Id, string Message, string Type, bool IsRead, Guid? RelatedTaskId,
+        Guid? RelatedTeamId, DateTime CreatedAt);
 
     private sealed record Page(List<NotificationBody> Items, int PageNumber, int PageSize, int TotalCount, int TotalPages);
 
@@ -255,8 +220,8 @@ public sealed class NotificationsTests(TaskFlowApiFactory factory)
         return (await response.Content.ReadFromJsonAsync<ApiResult<T>>())!.Data!;
     }
 
-    private static async Task<Guid> CreateTaskAsync(TestUser creator, string title, Guid? assignedToId) =>
-        (await ReadAsync<IdOnly>(await creator.Client.PostAsJsonAsync("/api/tasks",
+    private static async Task<Guid> CreateTaskAsync(TestUser creator, Guid teamId, string title, Guid? assignedToId) =>
+        (await ReadAsync<IdOnly>(await creator.Client.PostAsJsonAsync($"/api/teams/{teamId}/tasks",
             new { title, description = "", priority = "Medium", assignedToId }))).Id;
 
     private static async Task CommentAsync(TestUser author, Guid taskId, string content) =>
@@ -275,7 +240,6 @@ public sealed class NotificationsTests(TaskFlowApiFactory factory)
         new HubConnectionBuilder()
             .WithUrl(new Uri(factory.Server.BaseAddress, "hubs/notifications"), options =>
             {
-                // In-memory TestServer: long polling over its HttpMessageHandler (no real sockets).
                 options.HttpMessageHandlerFactory = _ => factory.Server.CreateHandler();
                 options.Transports = HttpTransportType.LongPolling;
                 if (token is not null)

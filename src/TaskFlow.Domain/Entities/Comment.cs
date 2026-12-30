@@ -18,8 +18,8 @@ public class Comment : BaseEntity
     /// <summary>Only the author may edit a comment.</summary>
     public bool CanBeEditedBy(Guid userId) => UserId == userId;
 
-    /// <summary>The author or an Admin may delete a comment.</summary>
-    public bool CanBeDeletedBy(Guid userId, UserRole role) => UserId == userId || role == UserRole.Admin;
+    /// <summary>The author or a team Admin may delete a comment.</summary>
+    public bool CanBeDeletedBy(Guid userId, TeamRole role) => UserId == userId || role == TeamRole.Admin;
 
     public void Edit(string content) => Content = content.Trim();
 }

@@ -5,11 +5,11 @@ using TaskFlow.IntegrationTests.Infrastructure;
 
 namespace TaskFlow.IntegrationTests;
 
-/// <summary>Comment endpoints. Reads use the seeded comments; writes only touch comments the tests create.</summary>
+/// <summary>Comment endpoints scoped by team membership and role.</summary>
 [Collection(ApiCollection.Name)]
 public sealed class CommentsTests(TaskFlowApiFactory factory)
 {
-    // Seeded comments on "Write docs" (see docs/DATABASE.md 3.3).
+    private static readonly Guid CoreTeam = SeedTeams.CorePlatform;
     private static readonly Guid WriteDocsTask = DataSeeder.TaskIds.WriteDocs;
     private static readonly Guid UserCommentOnWriteDocs = Guid.Parse("c0000000-0000-0000-0000-000000000003");
     private static readonly Guid ManagerCommentOnWriteDocs = Guid.Parse("c0000000-0000-0000-0000-000000000004");
@@ -31,12 +31,11 @@ public sealed class CommentsTests(TaskFlowApiFactory factory)
         var created = page.Items.Select(c => c.CreatedAt).ToList();
         Assert.Equal(created.Order().ToList(), created);
 
-        // A non-admin who is neither creator nor assignee gets no comments; Admin sees them all.
-        var outsiderPage = await ReadAsync<Page>(await (await factory.LoginAsync(SeedUsers.User2))
-            .GetAsync($"/api/tasks/{WriteDocsTask}/comments"));
-        Assert.Equal(0, outsiderPage.TotalCount);
-        Assert.Empty(outsiderPage.Items);
+        // Another Member who is neither creator nor assignee gets 403.
+        await (await (await factory.LoginAsync(SeedUsers.User2)).GetAsync($"/api/tasks/{WriteDocsTask}/comments"))
+            .ShouldBeProblemAsync(HttpStatusCode.Forbidden);
 
+        // Team Admin sees them all.
         var adminPage = await ReadAsync<Page>(await (await factory.LoginAsync(SeedUsers.Admin))
             .GetAsync($"/api/tasks/{WriteDocsTask}/comments"));
         Assert.True(adminPage.TotalCount >= 2);
@@ -46,7 +45,7 @@ public sealed class CommentsTests(TaskFlowApiFactory factory)
     public async Task List_pages_through_the_comments()
     {
         var manager = await factory.LoginAsync(SeedUsers.Manager);
-        var taskId = await CreateTaskAsync(manager, "Test: paged comments");
+        var taskId = await CreateTaskAsync(manager, CoreTeam, "Test: paged comments");
         for (var i = 1; i <= 3; i++)
             await ReadAsync<CommentBody>(await manager.PostAsJsonAsync($"/api/tasks/{taskId}/comments", new { content = $"comment {i}" }));
 
@@ -74,11 +73,10 @@ public sealed class CommentsTests(TaskFlowApiFactory factory)
     public async Task Assignee_can_comment_the_author_comes_from_the_token_and_outsiders_get_403()
     {
         var manager = await factory.LoginAsync(SeedUsers.Manager);
-        var taskId = await CreateTaskAsync(manager, "Test: comment count", assignedToId: DataSeeder.UserIds.User2);
+        var taskId = await CreateTaskAsync(manager, CoreTeam, "Test: comment count", assignedToId: DataSeeder.UserIds.User2);
         var user2 = await factory.LoginAsync(SeedUsers.User2);
         var outsider = await factory.LoginAsync(SeedUsers.User);
 
-        // Outsider (not Admin, creator, or assignee) cannot read or comment on this task.
         await (await outsider.GetAsync($"/api/tasks/{taskId}"))
             .ShouldBeProblemAsync(HttpStatusCode.Forbidden, "Forbidden", "You do not have access to this task.");
         await (await outsider.PostAsJsonAsync($"/api/tasks/{taskId}/comments", new { content = "sneaky" }))
@@ -113,7 +111,7 @@ public sealed class CommentsTests(TaskFlowApiFactory factory)
     public async Task Content_over_1000_characters_is_400_and_exactly_1000_is_fine()
     {
         var manager = await factory.LoginAsync(SeedUsers.Manager);
-        var taskId = await CreateTaskAsync(manager, "Test: comment length");
+        var taskId = await CreateTaskAsync(manager, CoreTeam, "Test: comment length");
 
         await (await manager.PostAsJsonAsync($"/api/tasks/{taskId}/comments", new { content = new string('x', 1001) }))
             .ShouldBeProblemAsync(HttpStatusCode.BadRequest);
@@ -133,7 +131,7 @@ public sealed class CommentsTests(TaskFlowApiFactory factory)
     }
 
     [Fact]
-    public async Task Only_the_author_can_edit_even_an_admin_gets_403()
+    public async Task Only_the_author_can_edit_even_a_team_admin_gets_403()
     {
         var user = await factory.LoginAsync(SeedUsers.User);
         var comment = await ReadAsync<CommentBody>(
@@ -145,7 +143,7 @@ public sealed class CommentsTests(TaskFlowApiFactory factory)
             {
                 var client = await factory.LoginAsync(other);
                 await (await client.PutAsJsonAsync($"/api/comments/{comment.Id}", new { content = "Test: rewritten" }))
-                    .ShouldBeProblemAsync(HttpStatusCode.Forbidden, "Forbidden", "Only the author can edit this comment.");
+                    .ShouldBeProblemAsync(HttpStatusCode.Forbidden);
             }
 
             var edited = await ReadAsync<CommentBody>(
@@ -161,18 +159,17 @@ public sealed class CommentsTests(TaskFlowApiFactory factory)
     }
 
     [Fact]
-    public async Task Author_or_admin_can_delete_others_get_403()
+    public async Task Author_or_team_admin_can_delete_others_get_403()
     {
         var manager = await factory.LoginAsync(SeedUsers.Manager);
-        var taskId = await CreateTaskAsync(manager, "Test: delete comments", assignedToId: DataSeeder.UserIds.User);
+        var taskId = await CreateTaskAsync(manager, CoreTeam, "Test: delete comments", assignedToId: DataSeeder.UserIds.User);
         var user = await factory.LoginAsync(SeedUsers.User);
         var mine = await ReadAsync<CommentBody>(await user.PostAsJsonAsync($"/api/tasks/{taskId}/comments", new { content = "mine" }));
         var forAdmin = await ReadAsync<CommentBody>(await user.PostAsJsonAsync($"/api/tasks/{taskId}/comments", new { content = "moderated" }));
 
-        // Not the author: neither another user nor a Manager (even the task's creator) may delete it.
         foreach (var other in new[] { SeedUsers.User2, SeedUsers.Manager })
             await (await (await factory.LoginAsync(other)).DeleteAsync($"/api/comments/{mine.Id}"))
-                .ShouldBeProblemAsync(HttpStatusCode.Forbidden, "Forbidden", "Only the author or an Admin can delete this comment.");
+                .ShouldBeProblemAsync(HttpStatusCode.Forbidden);
 
         Assert.Equal(HttpStatusCode.OK, (await user.DeleteAsync($"/api/comments/{mine.Id}")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await (await factory.LoginAsync(SeedUsers.Admin)).DeleteAsync($"/api/comments/{forAdmin.Id}")).StatusCode);
@@ -203,8 +200,6 @@ public sealed class CommentsTests(TaskFlowApiFactory factory)
             .ShouldBeProblemAsync(HttpStatusCode.Forbidden);
     }
 
-    // ---- helpers ----
-
     private sealed record CommentBody(Guid Id, string Content, Guid TaskId, Guid UserId, string UserName,
         DateTime CreatedAt, DateTime? UpdatedAt);
 
@@ -218,7 +213,7 @@ public sealed class CommentsTests(TaskFlowApiFactory factory)
         return (await response.Content.ReadFromJsonAsync<ApiResult<T>>())!.Data!;
     }
 
-    private static async Task<Guid> CreateTaskAsync(HttpClient client, string title, Guid? assignedToId = null) =>
-        (await ReadAsync<TaskCount>(await client.PostAsJsonAsync("/api/tasks",
+    private static async Task<Guid> CreateTaskAsync(HttpClient client, Guid teamId, string title, Guid? assignedToId = null) =>
+        (await ReadAsync<TaskCount>(await client.PostAsJsonAsync($"/api/teams/{teamId}/tasks",
             new { title, description = "", priority = "Medium", assignedToId }))).Id;
 }

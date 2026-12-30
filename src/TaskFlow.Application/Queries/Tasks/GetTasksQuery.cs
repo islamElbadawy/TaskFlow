@@ -16,6 +16,9 @@ public class GetTasksQuery : IQuery<Result<PaginatedList<TaskListDto>>>
     public const string SortByCreatedAt = "createdAt";
     public const string SortByPosition = "position";
 
+    /// <summary>Set by the route parameter <c>/api/teams/{teamId}/tasks</c>.</summary>
+    public Guid TeamId { get; set; }
+
     /// <summary>Todo, InProgress or Done (case-insensitive).</summary>
     public string? Status { get; set; }
 

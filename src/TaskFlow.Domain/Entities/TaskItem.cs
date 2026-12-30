@@ -14,27 +14,34 @@ public class TaskItem : BaseEntity
     /// <summary>Place in its status column on the board, 0 = top. Only the relative order matters (gaps are fine).</summary>
     public int Position { get; set; }
 
+    public Guid TeamId { get; set; }
     public Guid CreatedByUserId { get; set; }
     public Guid? AssignedToUserId { get; set; }
 
     // Navigation properties
+    public Team Team { get; set; } = null!;
     public User CreatedBy { get; set; } = null!;
     public User? AssignedTo { get; set; }
     public ICollection<Comment> Comments { get; set; } = new List<Comment>();
+    public ICollection<MediaAsset> Attachments { get; set; } = new List<MediaAsset>();
 
-    // ---- Permission rules (one place for every task handler) ----
+    // ---- Permission rules (one place for every task handler, evaluated using caller's TeamRole) ----
 
-    /// <summary>Edit every field and (re)assign: the creator, any Manager or Admin.</summary>
-    public bool CanBeEditedBy(Guid userId, UserRole role) =>
-        CreatedByUserId == userId || role is UserRole.Manager or UserRole.Admin;
+    /// <summary>View a task inside its team: Manager/Admin, the creator, or the assignee.</summary>
+    public bool CanBeViewedBy(Guid userId, TeamRole role) =>
+        role is TeamRole.Admin or TeamRole.Manager || CreatedByUserId == userId || AssignedToUserId == userId;
+
+    /// <summary>Edit every field and (re)assign: the creator, any team Manager or Admin.</summary>
+    public bool CanBeEditedBy(Guid userId, TeamRole role) =>
+        CreatedByUserId == userId || role is TeamRole.Manager or TeamRole.Admin;
 
     /// <summary>Change the status: everyone who may edit, plus the assignee.</summary>
-    public bool CanChangeStatusBy(Guid userId, UserRole role) =>
+    public bool CanChangeStatusBy(Guid userId, TeamRole role) =>
         CanBeEditedBy(userId, role) || AssignedToUserId == userId;
 
-    /// <summary>Delete: the creator or an Admin.</summary>
-    public bool CanBeDeletedBy(Guid userId, UserRole role) =>
-        CreatedByUserId == userId || role == UserRole.Admin;
+    /// <summary>Delete: the creator or a team Admin.</summary>
+    public bool CanBeDeletedBy(Guid userId, TeamRole role) =>
+        CreatedByUserId == userId || role == TeamRole.Admin;
 
     // ---- State changes ----
 

@@ -7,7 +7,7 @@ public sealed class ReminderSettings
 {
     public const string SectionName = "Reminders";
 
-    /// <summary>Runs the background job. When false, reminders are only created through POST /api/reminders/run.</summary>
+    /// <summary>Runs the background job for deadline reminders.</summary>
     public bool Enabled { get; set; } = true;
 
     /// <summary>How often the background job looks for tasks that are due soon (it also runs once at start).</summary>

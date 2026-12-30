@@ -1,4 +1,5 @@
-﻿using TaskFlow.Application.Common.Interfaces;
+﻿using TaskFlow.Application.Common;
+using TaskFlow.Application.Common.Interfaces;
 using TaskFlow.Application.Common.Notifications;
 using TaskFlow.Application.Common.Results;
 using TaskFlow.Application.DTOs;
@@ -21,7 +22,20 @@ public class CreateTaskCommandHandler : ICommandHandler<CreateTaskCommand, Resul
 
     public async Task<Result<TaskDto>> HandleAsync(CreateTaskCommand command, CancellationToken cancellationToken)
     {
-        // Required fields and lengths are checked by CreateTaskCommandValidator (run by the dispatcher).
+        var team = (await _unitOfWork.Teams.ListAsync(
+            t => t.Id == command.TeamId, t => new { t.Id, t.Name }, cancellationToken)).SingleOrDefault();
+        if (team is null)
+            return Result<TaskDto>.NotFound(TeamAccessExtensions.TeamNotFoundMessage);
+
+        var access = await _unitOfWork.GetTeamAccessAsync(command.TeamId, command.CreatedById, cancellationToken);
+        if (access is null)
+            return Result<TaskDto>.Forbidden(TeamAccessExtensions.NotTeamMemberMessage);
+        if (access.Value.IsSuspended)
+            return Result<TaskDto>.Forbidden(TeamAccessExtensions.SuspendedMessage(access.Value.SuspensionReason));
+
+        if (access.Value.Role is not (TeamRole.Admin or TeamRole.Manager))
+            return Result<TaskDto>.Forbidden("Only team Managers and Admins can create tasks.");
+
         var createdBy = await _unitOfWork.Users.GetByIdAsync(command.CreatedById, cancellationToken);
         if (createdBy == null)
             return Result<TaskDto>.NotFound("Creator user not found");
@@ -29,34 +43,32 @@ public class CreateTaskCommandHandler : ICommandHandler<CreateTaskCommand, Resul
         User? assignedTo = null;
         if (command.AssignedToId.HasValue)
         {
-            assignedTo = await _unitOfWork.Users.GetByIdAsync(command.AssignedToId.Value, cancellationToken);
-            if (assignedTo == null)
-                return Result<TaskDto>.Validation("Assigned user not found");
+            var assigneeError = await _unitOfWork.CheckAssigneeAsync(command.TeamId, command.AssignedToId.Value,
+                cancellationToken);
+            if (assigneeError != null)
+                return Result<TaskDto>.Validation(assigneeError);
 
-            if (!assignedTo.IsActive)
-                return Result<TaskDto>.Validation("Assigned user is inactive");
+            assignedTo = await _unitOfWork.Users.GetByIdAsync(command.AssignedToId.Value, cancellationToken);
         }
 
-        // The validator rejects unknown names; never fall back to a default (e.g. "Urgent" used to become Medium).
         if (!Enum.TryParse<TaskPriority>(command.Priority, true, out var priority) || !Enum.IsDefined(priority))
             return Result<TaskDto>.Validation("Priority must be one of: Low, Medium, High");
 
         var taskItem = new TaskItem
         {
+            TeamId = command.TeamId,
             Title = command.Title,
             Description = command.Description,
             Priority = priority,
             Status = TaskItemStatus.Todo,
-            // New tasks go to the bottom of the Todo column.
-            Position = await _unitOfWork.TasksItems.NextPositionAsync(TaskItemStatus.Todo, cancellationToken),
+            Position = await _unitOfWork.TasksItems.NextPositionAsync(command.TeamId, TaskItemStatus.Todo, cancellationToken),
             DueDate = command.DueDate,
             CreatedByUserId = command.CreatedById,
             AssignedToUserId = command.AssignedToId
         };
 
         await _unitOfWork.TasksItems.AddAsync(taskItem, cancellationToken);
-        // Saved together with the task, pushed after the save.
-        await _taskNotifications.TaskAssignedAsync(command.CreatedById, taskItem.Id, taskItem.Title,
+        await _taskNotifications.TaskAssignedAsync(command.CreatedById, command.TeamId, taskItem.Id, taskItem.Title,
             taskItem.AssignedToUserId, cancellationToken);
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -64,6 +76,8 @@ public class CreateTaskCommandHandler : ICommandHandler<CreateTaskCommand, Resul
 
         var taskDto = new TaskDto(
             Id: taskItem.Id,
+            TeamId: team.Id,
+            TeamName: team.Name,
             Title: taskItem.Title,
             Description: taskItem.Description,
             Status: taskItem.Status.ToString(),
@@ -76,7 +90,9 @@ public class CreateTaskCommandHandler : ICommandHandler<CreateTaskCommand, Resul
             AssignedToName: assignedTo != null ? $"{assignedTo.FirstName} {assignedTo.LastName}" : null,
             CreatedAt: taskItem.CreatedAt,
             UpdatedAt: taskItem.UpdatedAt,
-            CommentsCount: 0
+            CommentsCount: 0,
+            AssignedToAvatarUrl: TaskFlow.Application.Common.Media.MediaUrls.Avatar(assignedTo?.AvatarMediaId),
+            CreatedByAvatarUrl: TaskFlow.Application.Common.Media.MediaUrls.Avatar(createdBy.AvatarMediaId)
         );
 
         return Result<TaskDto>.Success(taskDto);

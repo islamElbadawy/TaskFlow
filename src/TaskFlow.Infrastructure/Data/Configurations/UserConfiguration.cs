@@ -25,14 +25,17 @@ public class UserConfiguration : IEntityTypeConfiguration<User>
             .IsUnique();
 
         builder.Property(u => u.PasswordHash)
-            .IsRequired();
+            .IsRequired(false);
+
+        builder.Property(u => u.GoogleId)
+            .HasMaxLength(255)
+            .IsRequired(false);
+
+        builder.HasIndex(u => u.GoogleId)
+            .IsUnique();
 
         builder.Property(u => u.SecurityStamp)
             .IsRequired();
-
-        builder.Property(u => u.Role)
-            .HasConversion<string>()
-            .HasMaxLength(20);
 
         builder.HasMany(u => u.CreatedTasks)
             .WithOne(t => t.CreatedBy)

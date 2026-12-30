@@ -23,7 +23,6 @@ import {
   Task,
   TaskPriority,
   TaskStatus,
-  User,
 } from '../../core/api/models';
 import { TasksApi } from '../../core/api/tasks.api';
 import { AuthStore } from '../../core/auth/auth.store';
@@ -39,6 +38,7 @@ import { DateFmtPipe } from '../../core/i18n/date-fmt.pipe';
 import { RelTimePipe } from '../../core/i18n/rel-time.pipe';
 import { TaskFlowTitleStrategy } from '../../core/i18n/title.strategy';
 import { TranslationService } from '../../core/i18n/translation.service';
+import { TeamContextStore } from '../../core/teams/team-context.store';
 import { ToastService } from '../../core/toast/toast.service';
 import { TaskHeroService } from '../../shared/motion/task-hero.service';
 import { AppButton, AppButtonLink } from '../../shared/ui/button';
@@ -47,6 +47,7 @@ import { AppDueTick } from '../../shared/ui/due-tick';
 import { AppEmptyState } from '../../shared/ui/empty-state';
 import { AppErrorState } from '../../shared/ui/error-state';
 import { AppSkeleton } from '../../shared/ui/skeleton';
+import { TaskAttachmentsComponent } from './components/task-attachments';
 
 const PRIORITY_BAR: Record<TaskPriority, string> = {
   Low: 'bg-todo/50',
@@ -64,6 +65,7 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
     AppErrorState,
     AppEmptyState,
     AppDueTick,
+    TaskAttachmentsComponent,
     DateFmtPipe,
     RelTimePipe,
     LucideChevronLeft,
@@ -108,7 +110,7 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
               </h1>
               <div class="flex gap-2 shrink-0">
                 @if (mayEdit()) {
-                  <a [routerLink]="['/tasks', t.id, 'edit']" appButton variant="quiet">
+                  <a [routerLink]="['/teams', t.teamId, 'tasks', t.id, 'edit']" appButton variant="quiet">
                     <svg lucidePencil class="size-4" [strokeWidth]="1.8" aria-hidden="true"></svg>
                     <span>{{ i18n.t('edit') }}</span>
                   </a>
@@ -126,6 +128,14 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
             } @else {
               <p class="mt-4 text-slate">{{ i18n.t('noDescription') }}</p>
             }
+
+            <!-- Attachments -->
+            <app-task-attachments
+              [teamId]="t.teamId"
+              [taskId]="t.id"
+              [currentUserId]="auth.user()?.id ?? null"
+              [canEditTask]="mayEdit()"
+            />
 
             <!-- Comments -->
             <h2 class="text-lg font-bold mt-10 mb-4">
@@ -280,9 +290,9 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
                 (change)="onAssigneeChange($any($event.target).value)"
               >
                 <option value="">{{ i18n.t('unassigned') }}</option>
-                @for (u of activeUsers(); track u.id) {
-                  <option [value]="u.id" [selected]="t.assignedToId === u.id">
-                    {{ u.fullName }}
+                @for (m of activeMembers(); track m.userId) {
+                  <option [value]="m.userId" [selected]="t.assignedToId === m.userId">
+                    {{ m.fullName }}
                   </option>
                 }
               </select>
@@ -328,7 +338,8 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
 })
 export class TaskPage {
   protected readonly i18n = inject(TranslationService);
-  private readonly auth = inject(AuthStore);
+  protected readonly auth = inject(AuthStore);
+  private readonly teamContext = inject(TeamContextStore);
   private readonly tasksApi = inject(TasksApi);
   private readonly commentsApi = inject(CommentsApi);
   private readonly toast = inject(ToastService);
@@ -363,11 +374,7 @@ export class TaskPage {
     () => this.comments().length < this.commentsTotal(),
   );
 
-  private readonly activeUsersResource = httpResource<User[]>(() => ({
-    url: '/api/users',
-    params: { isActive: 'true' },
-  }));
-  protected readonly activeUsers = computed(() => this.activeUsersResource.value() ?? []);
+  protected readonly activeMembers = this.teamContext.activeMembers;
 
   protected readonly isNotFound = computed(() => {
     const err = this.taskResource.error();
@@ -376,15 +383,15 @@ export class TaskPage {
 
   protected readonly mayEdit = computed(() => {
     const t = this.task();
-    return t ? canEditTask(t, this.auth.user()) : false;
+    return t ? canEditTask(t, this.auth.user()?.id ?? null, this.teamContext.myRole()) : false;
   });
   protected readonly mayMove = computed(() => {
     const t = this.task();
-    return t ? canMoveTask(t, this.auth.user()) : false;
+    return t ? canMoveTask(t, this.auth.user()?.id ?? null, this.teamContext.myRole()) : false;
   });
   protected readonly mayDelete = computed(() => {
     const t = this.task();
-    return t ? canDeleteTask(t, this.auth.user()) : false;
+    return t ? canDeleteTask(t, this.auth.user()?.id ?? null, this.teamContext.myRole()) : false;
   });
 
   protected readonly updatingStatus = signal(false);
@@ -404,7 +411,9 @@ export class TaskPage {
 
   protected readonly backRoute = computed(() => {
     const origin = this.fromOrigin();
-    return origin === 'board' ? '/tasks/board' : origin === 'dashboard' ? '/dashboard' : '/tasks';
+    const tid = this.task()?.teamId ?? this.teamContext.activeTeamId();
+    if (origin === 'dashboard' || !tid) return '/dashboard';
+    return origin === 'board' ? `/teams/${tid}/board` : `/teams/${tid}/tasks`;
   });
 
   protected readonly backLabel = computed(() => {
@@ -449,11 +458,11 @@ export class TaskPage {
   }
 
   protected mayEditComment(comment: Comment): boolean {
-    return canEditComment(comment, this.auth.user());
+    return canEditComment(comment, this.auth.user()?.id ?? null);
   }
 
   protected mayDeleteComment(comment: Comment): boolean {
-    return canDeleteComment(comment, this.auth.user());
+    return canDeleteComment(comment, this.auth.user()?.id ?? null, this.teamContext.myRole());
   }
 
   protected onStatusChange(nextStatus: TaskStatus): void {
@@ -483,7 +492,7 @@ export class TaskPage {
     const assignedToId = nextAssigneeId || null;
     if (current.assignedToId === assignedToId) return;
 
-    const targetUser = this.activeUsers().find((u) => u.id === assignedToId);
+    const targetUser = this.activeMembers().find((m) => m.userId === assignedToId);
     this.task.set({
       ...current,
       assignedToId,
@@ -637,7 +646,8 @@ export class TaskPage {
   }
 
   protected goBackToTasks(): void {
-    void this.router.navigate(['/tasks']);
+    const tid = this.teamContext.activeTeamId();
+    void this.router.navigate(tid ? ['/teams', tid, 'tasks'] : ['/dashboard']);
   }
 
   private readFromState(): 'board' | 'dashboard' | 'tasks' {

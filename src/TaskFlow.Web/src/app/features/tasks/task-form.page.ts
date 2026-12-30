@@ -18,15 +18,15 @@ import {
   Task,
   TaskPriority,
   TaskStatus,
-  User,
 } from '../../core/api/models';
 import { TasksApi } from '../../core/api/tasks.api';
 import { AuthStore } from '../../core/auth/auth.store';
 import { HasUnsavedChanges } from '../../core/auth/unsaved-changes.guard';
 import { toDateInputValue, toEndOfDayUtc } from '../../core/domain/due-date';
-import { canEditTask } from '../../core/domain/permissions';
+import { canCreateTask, canEditTask } from '../../core/domain/permissions';
 import { ApiError } from '../../core/http/api-error';
 import { TranslationService } from '../../core/i18n/translation.service';
+import { TeamContextStore } from '../../core/teams/team-context.store';
 import { ToastService } from '../../core/toast/toast.service';
 import { StaggerDirective } from '../../shared/motion/stagger.directive';
 import { AppButton } from '../../shared/ui/button';
@@ -187,9 +187,9 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
                 (change)="onAssigneeChange($any($event.target).value)"
               >
                 <option value="">{{ i18n.t('unassigned') }}</option>
-                @for (u of activeUsers(); track u.id) {
-                  <option [value]="u.id" [selected]="model().assignedToId === u.id">
-                    {{ u.fullName }}
+                @for (m of activeMembers(); track m.userId) {
+                  <option [value]="m.userId" [selected]="model().assignedToId === m.userId">
+                    {{ m.fullName }}
                   </option>
                 }
               </select>
@@ -238,6 +238,7 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
 export class TaskFormPage implements HasUnsavedChanges {
   protected readonly i18n = inject(TranslationService);
   private readonly auth = inject(AuthStore);
+  private readonly teamContext = inject(TeamContextStore);
   private readonly tasksApi = inject(TasksApi);
   private readonly toast = inject(ToastService);
   private readonly confirmDialog = inject(ConfirmDialogService);
@@ -255,11 +256,7 @@ export class TaskFormPage implements HasUnsavedChanges {
     return taskId ? `/api/tasks/${taskId}` : undefined;
   });
 
-  private readonly activeUsersResource = httpResource<User[]>(() => ({
-    url: '/api/users',
-    params: { isActive: 'true' },
-  }));
-  protected readonly activeUsers = computed(() => this.activeUsersResource.value() ?? []);
+  protected readonly activeMembers = this.teamContext.activeMembers;
 
   protected readonly model = signal<TaskFormModel>({
     title: '',
@@ -288,12 +285,23 @@ export class TaskFormPage implements HasUnsavedChanges {
 
   constructor() {
     effect(() => {
-      const task = this.existingTask.value();
-      if (!task || this.hydrated) return;
+      if (this.isEdit()) return;
+      const teamId = this.teamContext.activeTeamId();
+      const role = this.teamContext.myRole();
+      if (teamId && role && !canCreateTask(role)) {
+        this.toast.error(this.i18n.t('cannotCreateTaskMember'));
+        void this.router.navigate(['/teams', teamId, 'board']);
+      }
+    });
 
-      if (!canEditTask(task, this.auth.user())) {
+    effect(() => {
+      const task = this.existingTask.value();
+      const role = this.teamContext.myRole();
+      if (!task || !role || this.hydrated) return;
+
+      if (!canEditTask(task, this.auth.user()?.id ?? null, role)) {
         this.toast.error(this.i18n.t('forbiddenError'));
-        void this.router.navigate(['/tasks', task.id]);
+        void this.router.navigate(['/teams', task.teamId, 'tasks', task.id]);
         return;
       }
 
@@ -398,22 +406,28 @@ export class TaskFormPage implements HasUnsavedChanges {
       };
 
       const editId = this.id();
+      const teamId = this.teamContext.activeTeamId();
+      if (!editId && !teamId) {
+        this.saving.set(false);
+        return;
+      }
+
       const request$ = editId
         ? this.tasksApi.update(editId, { ...basePayload, status: m.status })
-        : this.tasksApi.create(basePayload);
+        : this.tasksApi.create(teamId!, basePayload);
 
       request$.pipe(finalize(() => this.saving.set(false))).subscribe({
         next: (saved) => {
           this.dirty.set(false);
           if (editId) {
             this.toast.info(this.i18n.t('changesSaved'));
-            void this.router.navigate(['/tasks', editId]);
+            void this.router.navigate(['/teams', saved.teamId, 'tasks', editId]);
           } else {
             this.toast.info(this.i18n.t('taskCreated'));
             if (this.fromBoard) {
-              void this.router.navigate(['/tasks/board']);
+              void this.router.navigate(['/teams', saved.teamId, 'board']);
             } else {
-              void this.router.navigate(['/tasks', saved.id]);
+              void this.router.navigate(['/teams', saved.teamId, 'tasks', saved.id]);
             }
           }
         },
@@ -438,12 +452,17 @@ export class TaskFormPage implements HasUnsavedChanges {
 
   protected async onCancel(): Promise<void> {
     const editId = this.id();
+    const teamId = this.existingTask.value()?.teamId ?? this.teamContext.activeTeamId();
+    if (!teamId) {
+      await this.router.navigate(['/dashboard']);
+      return;
+    }
     if (editId) {
-      await this.router.navigate(['/tasks', editId]);
+      await this.router.navigate(['/teams', teamId, 'tasks', editId]);
     } else if (this.fromBoard) {
-      await this.router.navigate(['/tasks/board']);
+      await this.router.navigate(['/teams', teamId, 'board']);
     } else {
-      await this.router.navigate(['/tasks']);
+      await this.router.navigate(['/teams', teamId, 'tasks']);
     }
   }
 

@@ -10,24 +10,24 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import {
   LucideActivity,
   LucideBell,
-  LucideKanban,
-  LucideList,
+  LucideChevronDown,
   LucideLogOut,
+  LucideShieldCheck,
   LucideUser,
-  LucideUsers,
 } from '@lucide/angular';
 import { filter } from 'rxjs';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Notification, UserRole } from '../core/api/models';
+import { Notification, TeamRole } from '../core/api/models';
 import { AuthStore } from '../core/auth/auth.store';
 import { formatNotificationMessage } from '../core/i18n/notification-text';
 import { RelTimePipe } from '../core/i18n/rel-time.pipe';
 import { TranslationService } from '../core/i18n/translation.service';
 import { NotificationsStore } from '../core/realtime/notifications.store';
+import { TeamContextStore } from '../core/teams/team-context.store';
 import { ToastService } from '../core/toast/toast.service';
 import { AppAvatar } from '../shared/ui/avatar';
 import { BrandMark } from '../shared/ui/brand-mark';
@@ -38,17 +38,15 @@ import { AppPrefs } from '../shared/ui/prefs';
   imports: [
     RouterOutlet,
     RouterLink,
-    RouterLinkActive,
     A11yModule,
     BrandMark,
     AppPrefs,
     AppAvatar,
     RelTimePipe,
     LucideActivity,
-    LucideList,
-    LucideKanban,
-    LucideUsers,
+    LucideChevronDown,
     LucideBell,
+    LucideShieldCheck,
     LucideUser,
     LucideLogOut,
   ],
@@ -69,7 +67,7 @@ import { AppPrefs } from '../shared/ui/prefs';
 
     <div class="min-h-screen">
       <header class="tf-topbar sticky top-0 z-30 bg-paper/85 backdrop-blur-md border-b border-line">
-        <div class="max-w-6xl mx-auto px-4 md:px-8 h-16 flex items-center gap-6">
+        <div class="max-w-6xl mx-auto px-4 md:px-8 h-16 flex items-center gap-4 sm:gap-6">
           <a routerLink="/dashboard" class="flex items-center gap-2.5 shrink-0">
             <app-brand-mark sizeClass="size-8" />
             <span class="display text-xl font-extrabold">Taskaty</span>
@@ -89,51 +87,89 @@ import { AppPrefs } from '../shared/ui/prefs';
 
             <a
               routerLink="/dashboard"
-              routerLinkActive="text-ink font-bold"
-              #dashActive="routerLinkActive"
-              [attr.aria-current]="dashActive.isActive ? 'page' : null"
-              class="tf-transition relative z-[1] flex items-center gap-2 h-10 px-3 rounded-[var(--radius-control)] text-slate hover:text-ink hover:bg-ink/5 whitespace-nowrap"
+              [class.text-ink]="isDashboardActive()"
+              [class.font-bold]="isDashboardActive()"
+              [class.text-slate]="!isDashboardActive()"
+              [attr.aria-current]="isDashboardActive() ? 'page' : null"
+              class="tf-transition relative z-[1] flex items-center gap-2 h-10 px-3 rounded-[var(--radius-control)] hover:text-ink hover:bg-ink/5 whitespace-nowrap"
             >
               <svg lucideActivity class="size-[18px]" [strokeWidth]="1.8" aria-hidden="true"></svg>
               <span>{{ i18n.t('today') }}</span>
             </a>
 
-            <a
-              routerLink="/tasks"
-              [routerLinkActiveOptions]="{ exact: true }"
-              routerLinkActive="text-ink font-bold"
-              #tasksActive="routerLinkActive"
-              [attr.aria-current]="tasksActive.isActive ? 'page' : null"
-              class="tf-transition relative z-[1] flex items-center gap-2 h-10 px-3 rounded-[var(--radius-control)] text-slate hover:text-ink hover:bg-ink/5 whitespace-nowrap"
-            >
-              <svg lucideList class="size-[18px]" [strokeWidth]="1.8" aria-hidden="true"></svg>
-              <span>{{ i18n.t('tasks') }}</span>
-            </a>
-
-            <a
-              routerLink="/tasks/board"
-              routerLinkActive="text-ink font-bold"
-              #boardActive="routerLinkActive"
-              [attr.aria-current]="boardActive.isActive ? 'page' : null"
-              class="tf-transition relative z-[1] flex items-center gap-2 h-10 px-3 rounded-[var(--radius-control)] text-slate hover:text-ink hover:bg-ink/5 whitespace-nowrap"
-            >
-              <svg lucideKanban class="size-[18px]" [strokeWidth]="1.8" aria-hidden="true"></svg>
-              <span>{{ i18n.t('board') }}</span>
-            </a>
-
-            @if (isAdmin()) {
+            @if (isSuperAdmin()) {
               <a
-                routerLink="/admin/users"
-                routerLinkActive="text-ink font-bold"
-                #usersActive="routerLinkActive"
-                [attr.aria-current]="usersActive.isActive ? 'page' : null"
-                class="tf-transition relative z-[1] flex items-center gap-2 h-10 px-3 rounded-[var(--radius-control)] text-slate hover:text-ink hover:bg-ink/5 whitespace-nowrap"
+                routerLink="/admin"
+                [class.text-ink]="isAdminActive()"
+                [class.font-bold]="isAdminActive()"
+                [class.text-slate]="!isAdminActive()"
+                [attr.aria-current]="isAdminActive() ? 'page' : null"
+                class="tf-transition relative z-[1] flex items-center gap-2 h-10 px-3 rounded-[var(--radius-control)] hover:text-ink hover:bg-ink/5 whitespace-nowrap"
               >
-                <svg lucideUsers class="size-[18px]" [strokeWidth]="1.8" aria-hidden="true"></svg>
-                <span>{{ i18n.t('users') }}</span>
+                <svg lucideShieldCheck class="size-[18px]" [strokeWidth]="1.8" aria-hidden="true"></svg>
+                <span>{{ i18n.t('superAdminNav') }}</span>
               </a>
             }
           </nav>
+
+          <!-- Team Switcher -->
+          <div class="relative" #teamWrap>
+            <button
+              type="button"
+              class="tf-transition flex items-center gap-2 h-9 px-3 rounded-[var(--radius-control)] bg-sunk border border-line hover:border-slate/40 text-sm cursor-pointer max-w-[200px] sm:max-w-[260px]"
+              [attr.aria-expanded]="teamMenuOpen()"
+              aria-haspopup="menu"
+              (click)="toggleTeamMenu($event)"
+            >
+              <span class="truncate font-bold">
+                <bdi>{{ teamContext.activeTeam()?.name ?? i18n.t('switchTeam') }}</bdi>
+              </span>
+              <svg lucideChevronDown class="size-4 text-slate shrink-0" [strokeWidth]="2" aria-hidden="true"></svg>
+            </button>
+
+            @if (teamMenuOpen()) {
+              <div
+                cdkTrapFocus
+                role="menu"
+                class="tf-menu-in absolute top-11 start-0 w-72 bg-panel border border-line rounded-2xl p-2 shadow-xl z-40"
+              >
+                <div class="px-3 py-1.5 text-xs font-bold text-slate">{{ i18n.t('myTeams') }}</div>
+                @if (teamContext.myTeams().length === 0) {
+                  <p class="px-3 py-3 text-xs text-slate">{{ i18n.t('noTeamsMatchFilter') }}</p>
+                } @else {
+                  <ul class="max-h-72 overflow-y-auto">
+                    @for (t of teamContext.myTeams(); track t.id) {
+                      <li>
+                        <a
+                          [routerLink]="['/teams', t.id, 'board']"
+                          role="menuitem"
+                          class="tf-transition flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm hover:bg-ink/5"
+                          [class.bg-flow/10]="teamContext.activeTeamId() === t.id"
+                          [class.font-bold]="teamContext.activeTeamId() === t.id"
+                          (click)="closePopovers()"
+                        >
+                          <span class="truncate"><bdi>{{ t.name }}</bdi></span>
+                          <span class="text-[11px] font-bold text-slate shrink-0">
+                            {{ roleLabel(t.myRole) }}
+                          </span>
+                        </a>
+                      </li>
+                    }
+                  </ul>
+                }
+                <div class="border-t border-line mt-1 pt-1">
+                  <a
+                    routerLink="/dashboard"
+                    role="menuitem"
+                    class="tf-transition flex items-center h-9 px-3 rounded-lg text-sm font-bold text-flow hover:bg-ink/5"
+                    (click)="closePopovers()"
+                  >
+                    + {{ i18n.t('createTeam') }}
+                  </a>
+                </div>
+              </div>
+            }
+          </div>
 
           <div class="ms-auto flex items-center gap-2">
             <div class="hidden lg:block">
@@ -238,13 +274,12 @@ import { AppPrefs } from '../shared/ui/prefs';
                 class="tf-transition flex items-center gap-2.5 px-2 rounded-[var(--radius-control)] h-10 hover:bg-ink/5 cursor-pointer"
                 aria-haspopup="menu"
                 [attr.aria-expanded]="accountOpen()"
-                [attr.aria-label]="userName() + ', ' + roleLabel()"
+                [attr.aria-label]="userName()"
                 (click)="toggleAccount($event)"
               >
-                <app-avatar [name]="userName()" size="lg" [solid]="true" />
+                <app-avatar [name]="userName()" [avatarUrl]="auth.user()?.avatarUrl" size="lg" [solid]="true" />
                 <span class="leading-tight hidden xl:block text-start">
                   <span class="block font-bold text-sm"><bdi>{{ userName() }}</bdi></span>
-                  <span class="block text-xs text-slate">{{ roleLabel() }}</span>
                 </span>
               </button>
 
@@ -259,7 +294,6 @@ import { AppPrefs } from '../shared/ui/prefs';
                     <p class="text-[13px] text-slate truncate text-start" dir="ltr">
                       {{ auth.user()?.email }}
                     </p>
-                    <p class="text-[13px] text-slate">{{ roleLabel() }}</p>
                   </div>
 
                   <div class="lg:hidden px-3 py-2 border-t border-line">
@@ -301,44 +335,6 @@ import { AppPrefs } from '../shared/ui/prefs';
             </div>
           </div>
         </div>
-
-        <!-- Phone scrollable tab pills -->
-        <nav
-          class="md:hidden flex items-center gap-2 px-4 pb-2 overflow-x-auto"
-          [attr.aria-label]="i18n.t('mainNav')"
-        >
-          <a
-            routerLink="/dashboard"
-            routerLinkActive="bg-panel border-flow/40 text-ink font-bold"
-            class="tf-transition h-9 px-3 rounded-[var(--radius-control)] text-[14px] border border-line text-slate inline-flex items-center whitespace-nowrap"
-          >
-            {{ i18n.t('today') }}
-          </a>
-          <a
-            routerLink="/tasks"
-            [routerLinkActiveOptions]="{ exact: true }"
-            routerLinkActive="bg-panel border-flow/40 text-ink font-bold"
-            class="tf-transition h-9 px-3 rounded-[var(--radius-control)] text-[14px] border border-line text-slate inline-flex items-center whitespace-nowrap"
-          >
-            {{ i18n.t('tasks') }}
-          </a>
-          <a
-            routerLink="/tasks/board"
-            routerLinkActive="bg-panel border-flow/40 text-ink font-bold"
-            class="tf-transition h-9 px-3 rounded-[var(--radius-control)] text-[14px] border border-line text-slate inline-flex items-center whitespace-nowrap"
-          >
-            {{ i18n.t('board') }}
-          </a>
-          @if (isAdmin()) {
-            <a
-              routerLink="/admin/users"
-              routerLinkActive="bg-panel border-flow/40 text-ink font-bold"
-              class="tf-transition h-9 px-3 rounded-[var(--radius-control)] text-[14px] border border-line text-slate inline-flex items-center whitespace-nowrap"
-            >
-              {{ i18n.t('users') }}
-            </a>
-          }
-        </nav>
       </header>
 
       <main id="main-content" class="max-w-6xl mx-auto px-4 md:px-8 py-8">
@@ -351,14 +347,17 @@ export class AppShell {
   protected readonly auth = inject(AuthStore);
   protected readonly i18n = inject(TranslationService);
   protected readonly notifications = inject(NotificationsStore);
+  protected readonly teamContext = inject(TeamContextStore);
   private readonly toast = inject(ToastService);
   private readonly router = inject(Router);
 
   private readonly navRef = viewChild<ElementRef<HTMLElement>>('navRef');
   private readonly indicatorRef = viewChild<ElementRef<HTMLElement>>('indicatorRef');
+  private readonly teamWrap = viewChild<ElementRef<HTMLElement>>('teamWrap');
   private readonly bellWrap = viewChild<ElementRef<HTMLElement>>('bellWrap');
   private readonly acctWrap = viewChild<ElementRef<HTMLElement>>('acctWrap');
 
+  protected readonly teamMenuOpen = signal(false);
   protected readonly bellOpen = signal(false);
   protected readonly accountOpen = signal(false);
   protected readonly ringing = signal(false);
@@ -366,14 +365,17 @@ export class AppShell {
   private readonly currentUrl = signal(this.router.url);
 
   protected readonly userName = computed(() => this.auth.user()?.fullName ?? '');
-  protected readonly isAdmin = computed(() => this.auth.user()?.role === 'Admin');
-  protected readonly roleLabel = computed(() => {
-    const role: UserRole = this.auth.user()?.role ?? 'User';
-    const d = this.i18n.dict();
-    return role === 'Admin' ? d.roleAdmin : role === 'Manager' ? d.roleManager : d.roleUser;
-  });
+  protected readonly isSuperAdmin = computed(() => this.auth.user()?.isSuperAdmin === true);
+  protected readonly isDashboardActive = computed(() =>
+    /^\/dashboard(?:$|[/?#/])/.test(this.currentUrl()),
+  );
+  protected readonly isAdminActive = computed(() =>
+    /^\/admin(?:$|[/?#/])/.test(this.currentUrl()),
+  );
 
   constructor() {
+    this.teamContext.loadMyTeams().subscribe();
+
     this.router.events
       .pipe(
         filter((e): e is NavigationEnd => e instanceof NavigationEnd),
@@ -387,9 +389,16 @@ export class AppShell {
     afterRenderEffect(() => {
       this.currentUrl();
       this.i18n.lang();
-      this.isAdmin();
+      this.isSuperAdmin();
+      this.isDashboardActive();
+      this.isAdminActive();
       this.positionIndicator();
+      requestAnimationFrame(() => this.positionIndicator());
     });
+
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      void document.fonts.ready.then(() => this.positionIndicator());
+    }
 
     effect(() => {
       const tick = this.notifications.ringTick();
@@ -410,9 +419,27 @@ export class AppShell {
     });
   }
 
+  protected roleLabel(role: TeamRole): string {
+    if (role === 'Admin') return this.i18n.t('roleAdmin');
+    if (role === 'Manager') return this.i18n.t('roleManager');
+    return this.i18n.t('roleMember');
+  }
+
+  protected toggleTeamMenu(event: Event): void {
+    event.stopPropagation();
+    const next = !this.teamMenuOpen();
+    this.bellOpen.set(false);
+    this.accountOpen.set(false);
+    this.teamMenuOpen.set(next);
+    if (next) {
+      this.teamContext.loadMyTeams().subscribe();
+    }
+  }
+
   protected toggleBell(event: Event): void {
     event.stopPropagation();
     const next = !this.bellOpen();
+    this.teamMenuOpen.set(false);
     this.accountOpen.set(false);
     this.bellOpen.set(next);
   }
@@ -420,11 +447,13 @@ export class AppShell {
   protected toggleAccount(event: Event): void {
     event.stopPropagation();
     const next = !this.accountOpen();
+    this.teamMenuOpen.set(false);
     this.bellOpen.set(false);
     this.accountOpen.set(next);
   }
 
   protected closePopovers(): void {
+    this.teamMenuOpen.set(false);
     this.bellOpen.set(false);
     this.accountOpen.set(false);
   }
@@ -432,6 +461,9 @@ export class AppShell {
   protected onDocumentClick(event: Event): void {
     const target = event.target as Node | null;
     if (!target) return;
+    if (this.teamMenuOpen() && !this.teamWrap()?.nativeElement.contains(target)) {
+      this.teamMenuOpen.set(false);
+    }
     if (this.bellOpen() && !this.bellWrap()?.nativeElement.contains(target)) {
       this.bellOpen.set(false);
     }
@@ -451,7 +483,11 @@ export class AppShell {
   protected onOpenNotification(item: Notification): void {
     this.closePopovers();
     this.notifications.markRead(item).subscribe();
-    if (item.relatedTaskId) {
+    if (item.relatedTeamId && item.relatedTaskId) {
+      void this.router.navigate(['/teams', item.relatedTeamId, 'tasks', item.relatedTaskId]);
+    } else if (item.relatedTeamId) {
+      void this.router.navigate(['/teams', item.relatedTeamId]);
+    } else if (item.relatedTaskId) {
       void this.router.navigate(['/tasks', item.relatedTaskId]);
     }
   }

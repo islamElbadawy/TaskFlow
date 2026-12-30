@@ -31,6 +31,22 @@ public static class DependencyInjection
 
         // Services
         services.AddScoped<IPasswordService, PasswordService>();
+        services.AddOptions<AppSettings>()
+            .BindConfiguration(AppSettings.SectionName)
+            .PostConfigure(options =>
+            {
+                var envUrl = configuration["APP_PUBLIC_URL"];
+                if (!string.IsNullOrWhiteSpace(envUrl))
+                    options.PublicUrl = envUrl.Trim();
+            });
+        services.AddOptions<GoogleAuthSettings>()
+            .BindConfiguration(GoogleAuthSettings.SectionName)
+            .PostConfigure(options =>
+            {
+                if (string.IsNullOrWhiteSpace(options.ClientId))
+                    options.ClientId = configuration["GOOGLE_CLIENT_ID"] ?? string.Empty;
+            });
+        services.AddScoped<IGoogleTokenValidator, GoogleTokenValidator>();
         services.AddScoped<Data.Seeding.DataSeeder>();
         services.AddScoped<TaskFlow.Application.Common.Interfaces.INotificationService, NotificationService>();
         services.AddHttpContextAccessor();
@@ -58,6 +74,20 @@ public static class DependencyInjection
         services.AddSingleton<OutboxSignal>();
         services.AddScoped<IOutboxProcessor, OutboxProcessor>();
         services.AddHostedService<OutboxProcessorWorker>();
+
+        // Media storage (local disk today, swap-ready for object storage) & async SkiaSharp WebP compression worker.
+        services.AddOptions<MediaSettings>()
+            .BindConfiguration(MediaSettings.SectionName)
+            .PostConfigure(options =>
+            {
+                if (string.IsNullOrWhiteSpace(options.RootDir))
+                    options.RootDir = configuration["MEDIA_ROOT_DIR"];
+            });
+        services.AddSingleton<IMediaStorage, TaskFlow.Infrastructure.Services.Media.LocalFileMediaStorage>();
+        services.AddSingleton<IImageProcessor, TaskFlow.Infrastructure.Services.Media.SkiaSharpImageProcessor>();
+        services.AddSingleton<IMediaProcessingSignal, TaskFlow.Infrastructure.Services.Media.ChannelMediaProcessingSignal>();
+        services.AddScoped<IMediaProcessor, TaskFlow.Infrastructure.Services.Media.MediaProcessor>();
+        services.AddHostedService<ImageCompressionWorker>();
 
 
         return services;

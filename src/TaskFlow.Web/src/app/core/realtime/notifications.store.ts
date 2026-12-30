@@ -102,13 +102,22 @@ export class NotificationsStore {
 
     const text = formatNotificationMessage(notification, this.i18n.lang(), this.i18n.dict());
     const taskId = notification.relatedTaskId;
+    const teamId = notification.relatedTeamId;
+    const targetRoute =
+      teamId && taskId
+        ? ['/teams', teamId, 'tasks', taskId]
+        : teamId
+          ? ['/teams', teamId]
+          : taskId
+            ? ['/tasks', taskId]
+            : null;
     this.toast.info(
       text,
-      taskId
+      targetRoute
         ? {
             label: this.i18n.t('open'),
             callback: () => {
-              void this.router.navigate(['/tasks', taskId]);
+              void this.router.navigate(targetRoute);
             },
           }
         : undefined,

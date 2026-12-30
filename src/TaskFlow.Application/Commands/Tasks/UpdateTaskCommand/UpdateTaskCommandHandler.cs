@@ -9,7 +9,7 @@ using TaskFlow.Domain.Interfaces;
 
 namespace TaskFlow.Application.Commands.Tasks.UpdateTaskCommand;
 
-/// <summary>PUT /api/tasks/{id}: replaces every editable field. Creator, Manager or Admin only.</summary>
+/// <summary>PUT /api/tasks/{id}: replaces every editable field. Creator, team Manager or team Admin only.</summary>
 public class UpdateTaskCommandHandler : ICommandHandler<UpdateTaskCommand, Result<TaskDto>>
 {
     private readonly IUnitOfWork _unitOfWork;
@@ -28,10 +28,9 @@ public class UpdateTaskCommandHandler : ICommandHandler<UpdateTaskCommand, Resul
 
     public async Task<Result<TaskDto>> HandleAsync(UpdateTaskCommand command, CancellationToken cancellationToken)
     {
-        if (!_currentUserService.TryGetActor(out var actorId, out var actorRole))
+        if (!_currentUserService.TryGetUserId(out var actorId))
             return Result<TaskDto>.Unauthorized(CurrentUserExtensions.NoActorMessage);
 
-        // The validator rejects unknown names; never keep the old value silently for an invalid one.
         if (!Enum.TryParse<TaskItemStatus>(command.Status, true, out var status) || !Enum.IsDefined(status))
             return Result<TaskDto>.Validation("Status must be one of: Todo, InProgress, Done");
 
@@ -42,13 +41,18 @@ public class UpdateTaskCommandHandler : ICommandHandler<UpdateTaskCommand, Resul
         if (task == null)
             return Result<TaskDto>.NotFound("Task not found");
 
-        if (!task.CanBeEditedBy(actorId, actorRole))
-            return Result<TaskDto>.Forbidden("Only the task's creator, a Manager or an Admin can edit this task.");
+        var access = await _unitOfWork.GetTeamAccessAsync(task.TeamId, actorId, cancellationToken);
+        if (access is null)
+            return Result<TaskDto>.Forbidden(TeamAccessExtensions.NotTeamMemberMessage);
+        if (access.Value.IsSuspended)
+            return Result<TaskDto>.Forbidden(TeamAccessExtensions.SuspendedMessage(access.Value.SuspensionReason));
 
-        // Only a new assignee is checked; keeping the current one (even if since deactivated) is allowed.
+        if (!task.CanBeEditedBy(actorId, access.Value.Role))
+            return Result<TaskDto>.Forbidden("Only the task's creator, a team Manager or a team Admin can edit this task.");
+
         if (command.AssignedToId is { } assigneeId && assigneeId != task.AssignedToUserId)
         {
-            var assigneeError = await _unitOfWork.CheckAssigneeAsync(assigneeId, cancellationToken);
+            var assigneeError = await _unitOfWork.CheckAssigneeAsync(task.TeamId, assigneeId, cancellationToken);
             if (assigneeError != null)
                 return Result<TaskDto>.Validation(assigneeError);
         }
@@ -56,20 +60,17 @@ public class UpdateTaskCommandHandler : ICommandHandler<UpdateTaskCommand, Resul
         var before = (task.Title, task.Description, task.Priority, task.DueDate, task.Status, task.AssignedToUserId);
 
         task.UpdateDetails(command.Title, command.Description, priority, command.DueDate);
-        // A status change puts the task at the bottom of its new column.
         if (status != task.Status)
-            task.MoveTo(status, await _unitOfWork.TasksItems.NextPositionAsync(status, cancellationToken));
+            task.MoveTo(status, await _unitOfWork.TasksItems.NextPositionAsync(task.TeamId, status, cancellationToken));
         task.AssignTo(command.AssignedToId);
 
-        // Notifications go into the same SaveChanges as the change (order = priority, one per user).
         if (task.AssignedToUserId != before.AssignedToUserId)
-            await _taskNotifications.TaskAssignedAsync(actorId, task.Id, task.Title, task.AssignedToUserId, cancellationToken);
+            await _taskNotifications.TaskAssignedAsync(actorId, task.TeamId, task.Id, task.Title, task.AssignedToUserId, cancellationToken);
         if (task.Status == TaskItemStatus.Done && before.Status != TaskItemStatus.Done)
-            await _taskNotifications.TaskCompletedAsync(actorId, task.Id, task.Title, task.CreatedByUserId, cancellationToken);
+            await _taskNotifications.TaskCompletedAsync(actorId, task.TeamId, task.Id, task.Title, task.CreatedByUserId, cancellationToken);
         if ((task.Title, task.Description, task.Priority, task.DueDate, task.Status, task.AssignedToUserId) != before)
-            await _taskNotifications.TaskUpdatedAsync(actorId, task.Id, task.Title, task.AssignedToUserId, cancellationToken);
+            await _taskNotifications.TaskUpdatedAsync(actorId, task.TeamId, task.Id, task.Title, task.AssignedToUserId, cancellationToken);
 
-        // The task is tracked, so SaveChanges writes only the columns that changed.
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         await _taskNotifications.PublishAsync(cancellationToken);
 
