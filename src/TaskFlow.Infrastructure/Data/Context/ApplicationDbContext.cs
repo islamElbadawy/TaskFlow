@@ -30,6 +30,8 @@ public class ApplicationDbContext : DbContext
     public DbSet<Notification> Notifications { get; set; }
     public DbSet<OutboxMessage> OutboxMessages { get; set; }
     public DbSet<SystemAnnouncement> SystemAnnouncements { get; set; }
+    public DbSet<MediaAsset> MediaAssets { get; set; }
+    public DbSet<PasswordResetToken> PasswordResetTokens { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

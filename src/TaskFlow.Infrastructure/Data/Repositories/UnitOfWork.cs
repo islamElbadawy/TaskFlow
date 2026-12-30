@@ -17,6 +17,8 @@ public class UnitOfWork : IUnitOfWork
     public IRepository<Notification> Notifications { get; }
     public IRepository<OutboxMessage> OutboxMessages { get; }
     public IRepository<SystemAnnouncement> SystemAnnouncements { get; }
+    public IRepository<MediaAsset> MediaAssets { get; }
+    public IRepository<PasswordResetToken> PasswordResetTokens { get; }
 
     public UnitOfWork(ApplicationDbContext context)
     {
@@ -29,6 +31,8 @@ public class UnitOfWork : IUnitOfWork
         Notifications = new Repository<Notification>(_context);
         OutboxMessages = new Repository<OutboxMessage>(_context);
         SystemAnnouncements = new Repository<SystemAnnouncement>(_context);
+        MediaAssets = new Repository<MediaAsset>(_context);
+        PasswordResetTokens = new Repository<PasswordResetToken>(_context);
     }
 
     public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)

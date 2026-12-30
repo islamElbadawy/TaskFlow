@@ -33,4 +33,12 @@ export class AuthApi {
   changePassword(body: ChangePasswordRequest): Observable<boolean> {
     return this.http.post<boolean>('/api/auth/change-password', body);
   }
+
+  forgotPassword(email: string): Observable<boolean> {
+    return this.http.post<boolean>('/api/auth/forgot-password', { email });
+  }
+
+  resetPassword(token: string, newPassword: string): Observable<boolean> {
+    return this.http.post<boolean>('/api/auth/reset-password', { token, newPassword });
+  }
 }

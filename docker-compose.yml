@@ -56,6 +56,8 @@ services:
       GoogleAuth__ClientId: ${GOOGLE_CLIENT_ID:-}
       # Optional: promotes this existing user to Super Admin on startup.
       SUPER_ADMIN_EMAIL: ${SUPER_ADMIN_EMAIL:-}
+      # Public base URL used for links in emails (e.g. password reset).
+      App__PublicUrl: ${APP_PUBLIC_URL:-http://localhost:4200}
       Smtp__Enabled: ${SMTP_ENABLED:-true}
       Smtp__Host: ${SMTP_HOST:-mailpit}
       Smtp__Port: ${SMTP_PORT:-1025}
@@ -64,6 +66,9 @@ services:
       Smtp__Password: ${SMTP_PASSWORD:-}
       Smtp__FromAddress: ${SMTP_FROM_ADDRESS:-noreply@taskflow.dev}
       Smtp__FromName: ${SMTP_FROM_NAME:-Taskaty}
+      Media__RootDir: /var/lib/taskflow/media
+    volumes:
+      - taskflow-media:/var/lib/taskflow/media
     ports:
       - "8080:8080"
     healthcheck:
@@ -92,3 +97,4 @@ services:
 
 volumes:
   taskflow-pgdata:
+  taskflow-media:

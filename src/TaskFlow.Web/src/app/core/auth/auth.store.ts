@@ -129,6 +129,11 @@ export class AuthStore {
     }
   }
 
+  async clearSessionSilent(): Promise<void> {
+    this.clearState();
+    await this.notifications.disconnect();
+  }
+
   private applyLoginResponse(response: LoginResponse): void {
     this._token.set(response.token);
     this._user.set(response.user);

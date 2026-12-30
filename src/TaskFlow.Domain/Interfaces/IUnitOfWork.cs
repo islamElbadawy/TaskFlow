@@ -13,6 +13,8 @@ public interface IUnitOfWork
     IRepository<Notification> Notifications { get; }
     IRepository<OutboxMessage> OutboxMessages { get; }
     IRepository<SystemAnnouncement> SystemAnnouncements { get; }
+    IRepository<MediaAsset> MediaAssets { get; }
+    IRepository<PasswordResetToken> PasswordResetTokens { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

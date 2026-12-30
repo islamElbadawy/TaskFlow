@@ -7,6 +7,7 @@ using TaskFlow.Application.Commands.Users;
 using TaskFlow.Application.Commands.Users.auth;
 using TaskFlow.Application.Commands.Users.GoogleLoginCommand;
 using TaskFlow.Application.Commands.Users.LoginCommand;
+using TaskFlow.Application.Commands.Users.PasswordReset;
 using TaskFlow.Application.Common.Interfaces;
 using TaskFlow.Application.Common.Results;
 using TaskFlow.Application.Common.Settings;
@@ -67,6 +68,24 @@ public class AuthController : ControllerBase
     [HttpPost("google")]
     [EnableRateLimiting(RateLimiting.AuthPolicy)]
     public async Task<IActionResult> GoogleLogin([FromBody] GoogleLoginCommand command)
+    {
+        var result = await _commandDispatcher.DispatchAsync(command, HttpContext.RequestAborted);
+        return this.ToActionResult(result);
+    }
+
+    [AllowAnonymous]
+    [HttpPost("forgot-password")]
+    [EnableRateLimiting(RateLimiting.AuthPolicy)]
+    public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordCommand command)
+    {
+        var result = await _commandDispatcher.DispatchAsync(command, HttpContext.RequestAborted);
+        return this.ToActionResult(result);
+    }
+
+    [AllowAnonymous]
+    [HttpPost("reset-password")]
+    [EnableRateLimiting(RateLimiting.AuthPolicy)]
+    public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordCommand command)
     {
         var result = await _commandDispatcher.DispatchAsync(command, HttpContext.RequestAborted);
         return this.ToActionResult(result);
