@@ -70,6 +70,22 @@ public sealed class LocalFileMediaStorage : IMediaStorage
         }
     }
 
+    public Task<Stream?> OpenReadRawTempAsync(string? tempPath, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(tempPath))
+            return Task.FromResult<Stream?>(null);
+
+        try
+        {
+            var fullPath = ResolveSafePath(tempPath);
+            return Task.FromResult(OpenReadStreamIfExists(fullPath));
+        }
+        catch
+        {
+            return Task.FromResult<Stream?>(null);
+        }
+    }
+
     public Task TryDeleteRawTempAsync(string? tempPath, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(tempPath))
@@ -106,6 +122,15 @@ public sealed class LocalFileMediaStorage : IMediaStorage
             return null;
 
         return await File.ReadAllBytesAsync(fullPath, cancellationToken);
+    }
+
+    public Task<Stream?> OpenReadObjectAsync(string storageKey, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(storageKey))
+            return Task.FromResult<Stream?>(null);
+
+        var fullPath = ResolveSafePath(storageKey);
+        return Task.FromResult(OpenReadStreamIfExists(fullPath));
     }
 
     public Task DeleteObjectIfExistsAsync(string? storageKey, CancellationToken cancellationToken = default)
@@ -159,6 +184,28 @@ public sealed class LocalFileMediaStorage : IMediaStorage
             throw new InvalidOperationException("Storage path escapes root directory.");
 
         return combined;
+    }
+
+    private static Stream? OpenReadStreamIfExists(string fullPath)
+    {
+        try
+        {
+            return new FileStream(
+                fullPath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read | FileShare.Delete,
+                bufferSize: 64 * 1024,
+                useAsync: true);
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return null;
+        }
     }
 
     private static async Task WriteAtomicAsync(string destPath, byte[] bytes, CancellationToken cancellationToken)

@@ -146,6 +146,53 @@ public sealed class MediaTests(TaskFlowApiFactory factory)
             (await owner.Client.DeleteAsync($"/api/teams/{teamId}/tasks/{taskId}/attachments/{imgAtt.Id}")).StatusCode);
     }
 
+    [Fact]
+    public async Task Streaming_avatar_supports_etag_304_and_identical_uploads_do_not_collide_on_delete()
+    {
+        var userA = await factory.RegisterAsync("StreamA");
+        var userB = await factory.RegisterAsync("StreamB");
+        var identicalPng = CreateValidPng(256, 256, SKColors.MediumPurple);
+
+        var upA = await userA.Client.PutAsync("/api/users/me/avatar", BuildMultipart(identicalPng, "a.png", "image/png"));
+        var upB = await userB.Client.PutAsync("/api/users/me/avatar", BuildMultipart(identicalPng, "b.png", "image/png"));
+        Assert.Equal(HttpStatusCode.OK, upA.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, upB.StatusCode);
+
+        var urlA = (await upA.Content.ReadFromJsonAsync<ApiResult<AvatarUserDto>>())!.Data!.AvatarUrl!;
+        var urlB = (await upB.Content.ReadFromJsonAsync<ApiResult<AvatarUserDto>>())!.Data!.AvatarUrl!;
+        var anonymous = factory.CreateAnonymousClient();
+
+        HttpResponseMessage? readyA = null;
+        HttpResponseMessage? readyB = null;
+        for (var i = 0; i < 40; i++)
+        {
+            readyA = await anonymous.GetAsync($"{urlA}?size=full");
+            readyB = await anonymous.GetAsync($"{urlB}?size=full");
+            if (readyA.StatusCode == HttpStatusCode.OK && readyA.Content.Headers.ContentType?.MediaType == "image/webp" &&
+                readyB.StatusCode == HttpStatusCode.OK && readyB.Content.Headers.ContentType?.MediaType == "image/webp")
+            {
+                break;
+            }
+            await Task.Delay(100);
+        }
+
+        Assert.Equal("image/webp", readyA!.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("image/webp", readyB!.Content.Headers.ContentType?.MediaType);
+
+        var etagA = readyA.Headers.ETag!.Tag;
+        using var conditionalReq = new HttpRequestMessage(HttpMethod.Get, $"{urlA}?size=full");
+        conditionalReq.Headers.TryAddWithoutValidation("If-None-Match", etagA);
+        var notModified = await anonymous.SendAsync(conditionalReq);
+        Assert.Equal(HttpStatusCode.NotModified, notModified.StatusCode);
+
+        // Deleting user A's identical avatar must not lock or remove user B's copy.
+        Assert.Equal(HttpStatusCode.OK, (await userA.Client.DeleteAsync("/api/users/me/avatar")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await anonymous.GetAsync($"{urlA}?size=full")).StatusCode);
+        var stillThereB = await anonymous.GetAsync($"{urlB}?size=full");
+        Assert.Equal(HttpStatusCode.OK, stillThereB.StatusCode);
+        Assert.Equal("image/webp", stillThereB.Content.Headers.ContentType?.MediaType);
+    }
+
     private static byte[] CreateValidPng(int width, int height, SKColor color)
     {
         var info = new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);

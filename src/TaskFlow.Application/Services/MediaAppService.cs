@@ -208,7 +208,7 @@ public sealed class MediaAppService
         else
         {
             var sha = Convert.ToHexStringLower(SHA256.HashData(bytes));
-            savedPdfKey = $"attachments/{sha}.pdf";
+            savedPdfKey = $"attachments/{asset.Id:N}.pdf";
             await _storage.SaveObjectAsync(savedPdfKey, bytes, cancellationToken);
             asset.MarkReady(savedPdfKey, thumbStorageKey: null, bytes.Length, width: null, height: null, sha, "application/pdf");
         }
@@ -310,24 +310,24 @@ public sealed class MediaAppService
             if (string.IsNullOrEmpty(key))
                 return Result<MediaContentResult>.NotFound("Media file not found.");
 
-            var bytes = await _storage.ReadObjectAsync(key, cancellationToken);
-            if (bytes is null)
+            var stream = await _storage.OpenReadObjectAsync(key, cancellationToken);
+            if (stream is null)
                 return Result<MediaContentResult>.NotFound("Media file not found.");
 
             var etag = $"\"{(asset.Sha256 ?? asset.Id.ToString("N"))}-{(isThumb ? "t" : "f")}\"";
             var fileName = asset.IsImage && asset.MimeType == "image/webp"
                 ? Path.ChangeExtension(asset.OriginalFileName, ".webp")
                 : asset.OriginalFileName;
-            return Result<MediaContentResult>.Success(new(bytes, asset.MimeType, fileName, etag, IsImmutable: true));
+            return Result<MediaContentResult>.Success(new(stream, asset.MimeType, fileName, etag, IsImmutable: true));
         }
 
         if (asset.ProcessingStatus is MediaProcessingStatus.Pending or MediaProcessingStatus.Processing)
         {
-            var tempBytes = await _storage.ReadRawTempAsync(asset.PendingTempPath, cancellationToken);
-            if (tempBytes is not null)
+            var tempStream = await _storage.OpenReadRawTempAsync(asset.PendingTempPath, cancellationToken);
+            if (tempStream is not null)
             {
                 return Result<MediaContentResult>.Success(
-                    new(tempBytes, asset.MimeType, asset.OriginalFileName, $"\"{asset.Id:N}-tmp\"", IsImmutable: false));
+                    new(tempStream, asset.MimeType, asset.OriginalFileName, $"\"{asset.Id:N}-tmp\"", IsImmutable: false));
             }
             return Result<MediaContentResult>.NotFound("Media is still being processed.");
         }
@@ -361,7 +361,6 @@ public sealed class MediaAppService
             return;
 
         var tempPath = asset.PendingTempPath;
-        var sha = asset.Sha256;
         var storageKey = asset.StorageKey;
         var thumbKey = asset.ThumbStorageKey;
 
@@ -370,9 +369,9 @@ public sealed class MediaAppService
 
         await _storage.TryDeleteRawTempAsync(tempPath, CancellationToken.None);
 
-        if (!string.IsNullOrEmpty(sha))
+        if (!string.IsNullOrEmpty(storageKey))
         {
-            var otherRefs = await _unitOfWork.MediaAssets.CountAsync(a => a.Sha256 == sha, cancellationToken);
+            var otherRefs = await _unitOfWork.MediaAssets.CountAsync(a => a.StorageKey == storageKey, cancellationToken);
             if (otherRefs == 0)
             {
                 await _storage.DeleteObjectIfExistsAsync(storageKey, CancellationToken.None);

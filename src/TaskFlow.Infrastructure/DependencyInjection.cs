@@ -60,6 +60,8 @@ public static class DependencyInjection
         services.AddSingleton<IEmailSender, SmtpEmailSender>();
 
         // Deadline reminders: a background job every Reminders:IntervalMinutes (on unless Reminders:Enabled is false).
+        // Cross-instance advisory lock prevents duplicate reminders during rolling deploys or multi-instance runs.
+        services.AddSingleton<IDistributedLock>(_ => new PostgresAdvisoryLock(connectionString));
         services.AddOptions<ReminderSettings>()
             .BindConfiguration(ReminderSettings.SectionName)
             .ValidateDataAnnotations()

@@ -23,7 +23,6 @@ public class NotificationService : INotificationService
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly IUnitOfWork _unitOfWork;
-    private readonly IRealTimeNotifier _notifier;
     private readonly IUserConnectionTracker _connectionTracker;
     private readonly IOutboxProcessor _outboxProcessor;
     private readonly OutboxSignal _outboxSignal;
@@ -34,7 +33,6 @@ public class NotificationService : INotificationService
 
     public NotificationService(
         IUnitOfWork unitOfWork,
-        IRealTimeNotifier notifier,
         IUserConnectionTracker connectionTracker,
         IOutboxProcessor outboxProcessor,
         OutboxSignal outboxSignal,
@@ -43,7 +41,6 @@ public class NotificationService : INotificationService
         ILogger<NotificationService> logger)
     {
         _unitOfWork = unitOfWork;
-        _notifier = notifier;
         _connectionTracker = connectionTracker;
         _outboxProcessor = outboxProcessor;
         _outboxSignal = outboxSignal;
@@ -135,38 +132,16 @@ public class NotificationService : INotificationService
         var toPublish = _staged.ToList();
         _staged.Clear();
 
-        var pushUpdated = false;
         foreach (var entry in toPublish)
         {
             if (!_connectionTracker.IsOnline(entry.Notification.UserId))
                 continue;
 
-            try
-            {
-                await _notifier.SendAsync(entry.Notification.UserId,
-                    NotificationProjections.ToDtoFromEntity(entry.Notification));
-                entry.PushOutbox.MarkSent(DateTime.UtcNow);
-                pushUpdated = true;
-            }
-            catch (Exception ex)
-            {
-                // Leave Pending so NotificationHub.OnConnectedAsync flushes it on the next open session.
-                _logger.LogWarning(ex,
-                    "Real-time push of notification {NotificationId} to user {UserId} failed; leaving outbox {OutboxMessageId} Pending",
-                    entry.Notification.Id, entry.Notification.UserId, entry.PushOutbox.Id);
-            }
-        }
-
-        if (pushUpdated)
-        {
-            try
-            {
-                await _unitOfWork.SaveChangesAsync(cancellationToken);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _logger.LogWarning(ex, "Failed to update delivered push outbox row(s) to Sent");
-            }
+            await _outboxProcessor.TryDeliverPushByIdAsync(
+                entry.PushOutbox.Id,
+                entry.Notification.UserId,
+                NotificationProjections.ToDtoFromEntity(entry.Notification),
+                cancellationToken);
         }
 
         var hasEmails = toPublish.Any(e => e.EmailOutbox is not null);

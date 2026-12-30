@@ -34,26 +34,20 @@ public sealed class ImageCompressionWorker : BackgroundService
         if (!_settings.Value.WorkerEnabled)
             return;
 
-        try
-        {
-            using var scope = _scopeFactory.CreateScope();
-            var processor = scope.ServiceProvider.GetRequiredService<IMediaProcessor>();
-            await processor.RecoverAndDrainPendingAsync(stoppingToken);
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-            return;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Image compression startup backlog drain encountered an error.");
-        }
+        await RunRecoveryOnceAsync(stoppingToken, "startup backlog drain");
 
+        await Task.WhenAll(
+            DrainSignalAsync(stoppingToken),
+            RunPeriodicRecoveryAsync(stoppingToken));
+    }
+
+    private async Task DrainSignalAsync(CancellationToken stoppingToken)
+    {
         await foreach (var assetId in _signal.ReadAllAsync(stoppingToken))
         {
             try
             {
-                using var scope = _scopeFactory.CreateScope();
+                await using var scope = _scopeFactory.CreateAsyncScope();
                 var processor = scope.ServiceProvider.GetRequiredService<IMediaProcessor>();
                 await processor.ProcessAssetAsync(assetId, stoppingToken);
             }
@@ -65,6 +59,40 @@ public sealed class ImageCompressionWorker : BackgroundService
             {
                 _logger.LogError(ex, "Unhandled failure while compressing media asset {AssetId}.", assetId);
             }
+        }
+    }
+
+    private async Task RunPeriodicRecoveryAsync(CancellationToken stoppingToken)
+    {
+        var interval = TimeSpan.FromMinutes(Math.Max(1, _settings.Value.RecoveryIntervalMinutes));
+        using var timer = new PeriodicTimer(interval);
+
+        try
+        {
+            while (await timer.WaitForNextTickAsync(stoppingToken))
+                await RunRecoveryOnceAsync(stoppingToken, "periodic recovery sweep");
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // Shutting down.
+        }
+    }
+
+    private async Task RunRecoveryOnceAsync(CancellationToken stoppingToken, string phase)
+    {
+        try
+        {
+            await using var scope = _scopeFactory.CreateAsyncScope();
+            var processor = scope.ServiceProvider.GetRequiredService<IMediaProcessor>();
+            await processor.RecoverAndDrainPendingAsync(stoppingToken);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // Shutting down.
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Image compression {Phase} encountered an error.", phase);
         }
     }
 }

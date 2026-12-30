@@ -51,9 +51,12 @@ public class TaskAttachmentsController : ControllerBase
         await using var stream = file.OpenReadStream();
         using var ms = new MemoryStream((int)Math.Min(file.Length, MediaUploadValidator.MaxDocumentBytes));
         await stream.CopyToAsync(ms, cancellationToken);
+        var bytes = ms.TryGetBuffer(out var seg) && seg.Offset == 0 && seg.Count == seg.Array!.Length
+            ? seg.Array
+            : ms.ToArray();
 
         var result = await _mediaService.UploadTaskAttachmentAsync(
-            teamId, taskId, userId.Value, ms.ToArray(), file.FileName, file.ContentType, cancellationToken);
+            teamId, taskId, userId.Value, bytes, file.FileName, file.ContentType, cancellationToken);
         return this.ToActionResult(result);
     }
 
@@ -83,7 +86,10 @@ public class TaskAttachmentsController : ControllerBase
             Response.Headers.CacheControl = "private, max-age=31536000, immutable";
             Response.Headers.ETag = content.ETag;
             if (Request.Headers.IfNoneMatch.Any(v => string.Equals(v, content.ETag, StringComparison.Ordinal)))
+            {
+                await content.ContentStream.DisposeAsync();
                 return StatusCode(StatusCodes.Status304NotModified);
+            }
         }
         else
         {
@@ -91,9 +97,9 @@ public class TaskAttachmentsController : ControllerBase
         }
 
         if (download)
-            return File(content.Bytes, content.ContentType, content.FileName);
+            return File(content.ContentStream, content.ContentType, content.FileName, enableRangeProcessing: content.IsImmutable);
 
-        return File(content.Bytes, content.ContentType);
+        return File(content.ContentStream, content.ContentType, enableRangeProcessing: content.IsImmutable);
     }
 
     [HttpDelete("{attachmentId:guid}")]

@@ -56,8 +56,8 @@ public sealed class MediaProcessor : IMediaProcessor
 
             var processed = await _imageProcessor.ProcessAsync(rawBytes, asset.Kind, cancellationToken);
             var folder = asset.Kind == MediaAssetKind.UserAvatar ? "avatars" : "attachments";
-            var fullKey = $"{folder}/{processed.Sha256Hex}.webp";
-            var thumbKey = $"thumbs/{processed.Sha256Hex}.webp";
+            var fullKey = $"{folder}/{asset.Id:N}.webp";
+            var thumbKey = $"thumbs/{asset.Id:N}.webp";
 
             await _storage.SaveObjectAsync(fullKey, processed.FullWebpBytes, cancellationToken);
             await _storage.SaveObjectAsync(thumbKey, processed.ThumbWebpBytes, cancellationToken);
@@ -109,15 +109,27 @@ public sealed class MediaProcessor : IMediaProcessor
                 .SetProperty(a => a.UpdatedAt, DateTime.UtcNow),
                 cancellationToken);
 
-        var pendingIds = await _db.MediaAssets
-            .AsNoTracking()
-            .Where(a => a.ProcessingStatus == MediaProcessingStatus.Pending && a.IsImage)
-            .OrderBy(a => a.CreatedAt)
-            .Select(a => a.Id)
-            .Take(250)
-            .ToListAsync(cancellationToken);
+        const int batchSize = 100;
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            var pendingIds = await _db.MediaAssets
+                .AsNoTracking()
+                .Where(a => a.ProcessingStatus == MediaProcessingStatus.Pending && a.IsImage)
+                .OrderBy(a => a.CreatedAt)
+                .Select(a => a.Id)
+                .Take(batchSize)
+                .ToListAsync(cancellationToken);
 
-        foreach (var id in pendingIds)
-            await ProcessAssetAsync(id, cancellationToken);
+            if (pendingIds.Count == 0)
+                break;
+
+            foreach (var id in pendingIds)
+                await ProcessAssetAsync(id, cancellationToken);
+
+            _db.ChangeTracker.Clear();
+
+            if (pendingIds.Count < batchSize)
+                break;
+        }
     }
 }

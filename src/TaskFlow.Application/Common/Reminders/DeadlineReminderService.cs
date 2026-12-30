@@ -18,33 +18,33 @@ namespace TaskFlow.Application.Common.Reminders;
 /// </summary>
 public sealed class DeadlineReminderService
 {
-    // Runs in one process are serialized, so the job and the endpoint can't both remind the same task at once.
-    private static readonly SemaphoreSlim RunLock = new(1, 1);
+    public const string LockName = "taskflow:deadline-reminders";
 
     private readonly IUnitOfWork _unitOfWork;
     private readonly INotificationService _notificationService;
+    private readonly IDistributedLock _distributedLock;
     private readonly IOptions<ReminderSettings> _settings;
 
-    public DeadlineReminderService(IUnitOfWork unitOfWork, INotificationService notificationService,
+    public DeadlineReminderService(
+        IUnitOfWork unitOfWork,
+        INotificationService notificationService,
+        IDistributedLock distributedLock,
         IOptions<ReminderSettings> settings)
     {
         _unitOfWork = unitOfWork;
         _notificationService = notificationService;
+        _distributedLock = distributedLock;
         _settings = settings;
     }
 
     /// <summary>Sends the reminders that are due now and returns the ids of the tasks that got one.</summary>
     public async Task<IReadOnlyList<Guid>> SendDueRemindersAsync(CancellationToken cancellationToken = default)
     {
-        await RunLock.WaitAsync(cancellationToken);
-        try
-        {
-            return await SendAsync(cancellationToken);
-        }
-        finally
-        {
-            RunLock.Release();
-        }
+        await using var lease = await _distributedLock.TryAcquireAsync(LockName, cancellationToken);
+        if (lease is null)
+            return [];
+
+        return await SendAsync(cancellationToken);
     }
 
     private async Task<IReadOnlyList<Guid>> SendAsync(CancellationToken cancellationToken)

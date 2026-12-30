@@ -8,8 +8,8 @@ using TaskFlow.Application.Common.Settings;
 namespace TaskFlow.Infrastructure.BackgroundJobs;
 
 /// <summary>
-/// Polls <see cref="IOutboxProcessor"/> at start and then every <see cref="OutboxSettings.IntervalMinutes"/> (default 10 min)
-/// to retry due Email outbox messages with exponential backoff and purge old Sent rows.
+/// Polls <see cref="IOutboxProcessor"/> at start, on signal wake-up, and then every <see cref="OutboxSettings.IntervalMinutes"/> (default 10 min)
+/// to drain due Email outbox messages in safe chunks (with exponential backoff retry) and purge old Sent rows.
 /// Does nothing when <see cref="OutboxSettings.Enabled"/> is false.
 /// </summary>
 public sealed class OutboxProcessorWorker : BackgroundService

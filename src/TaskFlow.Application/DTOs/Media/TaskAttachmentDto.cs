@@ -18,7 +18,7 @@ public record TaskAttachmentDto(
 );
 
 public sealed record MediaContentResult(
-    byte[] Bytes,
+    Stream ContentStream,
     string ContentType,
     string FileName,
     string ETag,

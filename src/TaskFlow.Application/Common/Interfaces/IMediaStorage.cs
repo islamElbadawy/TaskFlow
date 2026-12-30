@@ -8,8 +8,10 @@ public interface IMediaStorage
 {
     Task<string> SaveRawTempAsync(Guid assetId, byte[] bytes, CancellationToken cancellationToken = default);
     Task<byte[]?> ReadRawTempAsync(string? tempPath, CancellationToken cancellationToken = default);
+    Task<Stream?> OpenReadRawTempAsync(string? tempPath, CancellationToken cancellationToken = default);
     Task TryDeleteRawTempAsync(string? tempPath, CancellationToken cancellationToken = default);
     Task SaveObjectAsync(string storageKey, byte[] bytes, CancellationToken cancellationToken = default);
     Task<byte[]?> ReadObjectAsync(string storageKey, CancellationToken cancellationToken = default);
+    Task<Stream?> OpenReadObjectAsync(string storageKey, CancellationToken cancellationToken = default);
     Task DeleteObjectIfExistsAsync(string? storageKey, CancellationToken cancellationToken = default);
 }

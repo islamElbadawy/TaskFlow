@@ -7,4 +7,5 @@ public sealed class MediaSettings
     public string? RootDir { get; set; }
     public bool WorkerEnabled { get; set; } = true;
     public int MaxAttachmentsPerTask { get; set; } = 10;
+    public int RecoveryIntervalMinutes { get; set; } = 2;
 }

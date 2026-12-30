@@ -256,6 +256,107 @@ public sealed class OutboxTests(TaskFlowApiFactory factory)
         }
     }
 
+    [Fact]
+    public async Task ProcessDueEmailsAsync_drains_more_than_one_chunk_in_a_single_call()
+    {
+        var recipient = $"drain.{Guid.NewGuid():N}@taskflow.test";
+        var ids = Enumerable.Range(0, 25).Select(_ => Guid.CreateVersion7()).ToList();
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var now = DateTime.UtcNow.AddMinutes(-1);
+            foreach (var (id, index) in ids.Select((id, i) => (id, i)))
+            {
+                var payload = System.Text.Json.JsonSerializer.Serialize(
+                    new TaskFlow.Application.Common.Email.EmailMessage(
+                        recipient, "Drain Tester", $"Drain #{index}", $"Body {index}", $"<p>Body {index}</p>"),
+                    new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+
+                db.OutboxMessages.Add(new OutboxMessage
+                {
+                    Id = id,
+                    Channel = OutboxChannel.Email,
+                    Status = OutboxStatus.Pending,
+                    PayloadJson = payload,
+                    NextAttemptAt = now,
+                    CreatedAt = now
+                });
+            }
+            await db.SaveChangesAsync();
+
+            var sentCount = await scope.ServiceProvider.GetRequiredService<IOutboxProcessor>().ProcessDueEmailsAsync();
+            Assert.True(sentCount >= 25);
+        }
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var statuses = await db.OutboxMessages.AsNoTracking()
+                .Where(m => ids.Contains(m.Id))
+                .Select(m => m.Status)
+                .ToListAsync();
+            Assert.Equal(25, statuses.Count);
+            Assert.All(statuses, s => Assert.Equal(OutboxStatus.Sent, s));
+        }
+
+        Assert.Equal(25, factory.Emails.SentTo(recipient).Count);
+    }
+
+    [Fact]
+    public async Task TryDeliverPushByIdAsync_claims_atomically_across_concurrent_callers()
+    {
+        var user = await factory.RegisterAsync("AtomicPushUser");
+        var notificationId = Guid.CreateVersion7();
+        var outboxId = Guid.CreateVersion7();
+        var dto = new TaskFlow.Application.DTOs.NotificationDto(
+            notificationId, "Atomic test", "TaskAssigned", false, null, null, DateTime.UtcNow);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            db.Notifications.Add(new Notification
+            {
+                Id = notificationId,
+                UserId = user.Id,
+                Message = dto.Message,
+                Type = NotificationType.TaskAssigned,
+                IsRead = false,
+                CreatedAt = dto.CreatedAt
+            });
+            db.OutboxMessages.Add(new OutboxMessage
+            {
+                Id = outboxId,
+                Channel = OutboxChannel.Push,
+                Status = OutboxStatus.Pending,
+                RecipientUserId = user.Id,
+                NotificationId = notificationId,
+                PayloadJson = System.Text.Json.JsonSerializer.Serialize(
+                    dto, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)),
+                NextAttemptAt = DateTime.UtcNow,
+                CreatedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(async _ =>
+        {
+            using var scope = factory.Services.CreateScope();
+            var processor = scope.ServiceProvider.GetRequiredService<IOutboxProcessor>();
+            return await processor.TryDeliverPushByIdAsync(outboxId, user.Id, dto);
+        }));
+
+        Assert.Equal(1, results.Count(r => r));
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var row = await db.OutboxMessages.AsNoTracking().SingleAsync(m => m.Id == outboxId);
+            Assert.Equal(OutboxStatus.Sent, row.Status);
+            Assert.NotNull(row.ProcessedAt);
+        }
+    }
+
     private sealed record NotificationBody(Guid Id, string Message, string Type, bool IsRead, Guid? RelatedTaskId, DateTime CreatedAt);
     private sealed record IdOnly(Guid Id);
 

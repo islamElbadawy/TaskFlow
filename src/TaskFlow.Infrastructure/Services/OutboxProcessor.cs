@@ -19,6 +19,15 @@ namespace TaskFlow.Infrastructure.Services;
 /// </summary>
 public sealed class OutboxProcessor : IOutboxProcessor
 {
+    /// <summary>
+    /// Caps how many email rows are held in Processing per claim chunk so slow SMTP connections
+    /// never outlive the 5-minute stale-recovery window and risk duplicate sends.
+    /// </summary>
+    private const int MaxEmailClaimChunkSize = 10;
+
+    /// <summary>Safety cap on consecutive drain chunks per call so worker ticks can yield to recovery/cleanup.</summary>
+    private const int MaxDrainBatchesPerRun = 100;
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly ApplicationDbContext _db;
@@ -49,32 +58,41 @@ public sealed class OutboxProcessor : IOutboxProcessor
         if (!_smtpSettings.Value.Enabled)
             return 0;
 
-        var utcNow = DateTime.UtcNow;
-        var batchSize = _outboxSettings.Value.BatchSize;
+        var claimSize = Math.Clamp(_outboxSettings.Value.BatchSize, 1, MaxEmailClaimChunkSize);
+        var totalSent = 0;
 
-        var claimed = await ClaimDueEmailsAsync(utcNow, batchSize, cancellationToken);
-        if (claimed.Count == 0)
-            return 0;
-
-        var sentCount = 0;
-        for (var i = 0; i < claimed.Count; i++)
+        for (var batch = 0; batch < MaxDrainBatchesPerRun && !cancellationToken.IsCancellationRequested; batch++)
         {
-            try
+            var claimed = await ClaimDueEmailsAsync(DateTime.UtcNow, claimSize, cancellationToken);
+            if (claimed.Count == 0)
+                break;
+
+            await using var session = await _emailSender.OpenSessionAsync(cancellationToken);
+
+            for (var i = 0; i < claimed.Count; i++)
             {
-                if (await DeliverEmailRowAsync(claimed[i], cancellationToken))
-                    sentCount++;
+                try
+                {
+                    if (await DeliverEmailRowAsync(claimed[i], session, cancellationToken))
+                        totalSent++;
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    // Reset any remaining claimed rows so they don't stay stuck in Processing.
+                    for (var j = i + 1; j < claimed.Count; j++)
+                        claimed[j].Status = OutboxStatus.Pending;
+                    await _db.SaveChangesAsync(CancellationToken.None);
+                    throw;
+                }
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                // Reset any remaining claimed rows so they don't stay stuck in Processing.
-                for (var j = i + 1; j < claimed.Count; j++)
-                    claimed[j].Status = OutboxStatus.Pending;
-                await _db.SaveChangesAsync(CancellationToken.None);
-                throw;
-            }
+
+            _db.ChangeTracker.Clear();
+
+            if (claimed.Count < claimSize)
+                break;
         }
 
-        return sentCount;
+        return totalSent;
     }
 
     public async Task<bool> TrySendEmailByIdAsync(Guid outboxMessageId, CancellationToken cancellationToken = default)
@@ -82,9 +100,13 @@ public sealed class OutboxProcessor : IOutboxProcessor
         if (!_smtpSettings.Value.Enabled)
             return false;
 
+        var utcNow = DateTime.UtcNow;
         var claimed = await _db.OutboxMessages
             .Where(m => m.Id == outboxMessageId && m.Channel == OutboxChannel.Email && m.Status == OutboxStatus.Pending)
-            .ExecuteUpdateAsync(s => s.SetProperty(m => m.Status, OutboxStatus.Processing), cancellationToken);
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(m => m.Status, OutboxStatus.Processing)
+                .SetProperty(m => m.UpdatedAt, utcNow),
+                cancellationToken);
 
         if (claimed == 0)
             return false;
@@ -96,7 +118,65 @@ public sealed class OutboxProcessor : IOutboxProcessor
         // Ensure tracked entity reflects Status = Processing written by ExecuteUpdateAsync.
         await _db.Entry(row).ReloadAsync(cancellationToken);
 
-        return await DeliverEmailRowAsync(row, cancellationToken);
+        await using var session = await _emailSender.OpenSessionAsync(cancellationToken);
+        return await DeliverEmailRowAsync(row, session, cancellationToken);
+    }
+
+    public async Task<bool> TryDeliverPushByIdAsync(Guid outboxMessageId, Guid userId, NotificationDto notification,
+        CancellationToken cancellationToken = default)
+    {
+        var utcNow = DateTime.UtcNow;
+        var claimed = await _db.OutboxMessages
+            .Where(m => m.Id == outboxMessageId && m.Channel == OutboxChannel.Push && m.Status == OutboxStatus.Pending)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(m => m.Status, OutboxStatus.Processing)
+                .SetProperty(m => m.UpdatedAt, utcNow),
+                cancellationToken);
+
+        if (claimed == 0)
+            return false;
+
+        try
+        {
+            await _notifier.SendAsync(userId, notification);
+
+            var sentAt = DateTime.UtcNow;
+            await _db.OutboxMessages
+                .Where(m => m.Id == outboxMessageId)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(m => m.Status, OutboxStatus.Sent)
+                    .SetProperty(m => m.ProcessedAt, sentAt)
+                    .SetProperty(m => m.UpdatedAt, sentAt)
+                    .SetProperty(m => m.LastError, (string?)null),
+                    CancellationToken.None);
+            return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await _db.OutboxMessages
+                .Where(m => m.Id == outboxMessageId)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(m => m.Status, OutboxStatus.Pending)
+                    .SetProperty(m => m.UpdatedAt, DateTime.UtcNow),
+                    CancellationToken.None);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // Leave Pending so NotificationHub.OnConnectedAsync flushes it on the next open session.
+            var error = TruncateError(ex.Message);
+            await _db.OutboxMessages
+                .Where(m => m.Id == outboxMessageId)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(m => m.Status, OutboxStatus.Pending)
+                    .SetProperty(m => m.UpdatedAt, DateTime.UtcNow)
+                    .SetProperty(m => m.LastError, error),
+                    CancellationToken.None);
+            _logger.LogWarning(ex,
+                "Real-time push of notification {NotificationId} to user {UserId} failed; left outbox {OutboxMessageId} Pending",
+                notification.Id, userId, outboxMessageId);
+            return false;
+        }
     }
 
     public async Task<int> FlushPendingPushForUserAsync(Guid userId, CancellationToken cancellationToken = default)
@@ -110,50 +190,61 @@ public sealed class OutboxProcessor : IOutboxProcessor
         if (isActive != true)
             return 0;
 
-        var batchSize = _outboxSettings.Value.BatchSize;
-        var claimed = await ClaimPendingPushForUserAsync(userId, batchSize, cancellationToken);
-        if (claimed.Count == 0)
-            return 0;
+        var batchSize = Math.Max(1, _outboxSettings.Value.BatchSize);
+        var totalSent = 0;
 
-        var sentCount = 0;
-        for (var i = 0; i < claimed.Count; i++)
+        for (var batch = 0; batch < MaxDrainBatchesPerRun && !cancellationToken.IsCancellationRequested; batch++)
         {
-            var row = claimed[i];
-            try
-            {
-                var dto = JsonSerializer.Deserialize<NotificationDto>(row.PayloadJson, JsonOptions);
-                if (dto is null)
-                {
-                    row.RecordFailure("Push outbox payload deserialized to null.", DateTime.UtcNow,
-                        TimeSpan.FromMinutes(_outboxSettings.Value.BaseRetryDelayMinutes));
-                    continue;
-                }
+            var claimed = await ClaimPendingPushForUserAsync(userId, batchSize, cancellationToken);
+            if (claimed.Count == 0)
+                break;
 
-                await _notifier.SendAsync(userId, dto);
-                row.MarkSent(DateTime.UtcNow);
-                sentCount++;
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            var hadDeliveryFailure = false;
+            for (var i = 0; i < claimed.Count; i++)
             {
-                // Reset this row and all remaining claimed rows so none stay stuck in Processing.
-                for (var j = i; j < claimed.Count; j++)
-                    claimed[j].Status = OutboxStatus.Pending;
-                await _db.SaveChangesAsync(CancellationToken.None);
-                throw;
+                var row = claimed[i];
+                try
+                {
+                    var dto = JsonSerializer.Deserialize<NotificationDto>(row.PayloadJson, JsonOptions);
+                    if (dto is null)
+                    {
+                        row.RecordFailure("Push outbox payload deserialized to null.", DateTime.UtcNow,
+                            TimeSpan.FromMinutes(_outboxSettings.Value.BaseRetryDelayMinutes));
+                        continue;
+                    }
+
+                    await _notifier.SendAsync(userId, dto);
+                    row.MarkSent(DateTime.UtcNow);
+                    totalSent++;
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    // Reset this row and all remaining claimed rows so none stay stuck in Processing.
+                    for (var j = i; j < claimed.Count; j++)
+                        claimed[j].Status = OutboxStatus.Pending;
+                    await _db.SaveChangesAsync(CancellationToken.None);
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    // Leave Pending so the user's next open session retries the push.
+                    row.Status = OutboxStatus.Pending;
+                    row.LastError = TruncateError(ex.Message);
+                    hadDeliveryFailure = true;
+                    _logger.LogWarning(ex,
+                        "Failed to flush push outbox {OutboxMessageId} for user {UserId}; left Pending",
+                        row.Id, userId);
+                }
             }
-            catch (Exception ex)
-            {
-                // Leave Pending so the user's next open session retries the push.
-                row.Status = OutboxStatus.Pending;
-                row.LastError = TruncateError(ex.Message);
-                _logger.LogWarning(ex,
-                    "Failed to flush push outbox {OutboxMessageId} for user {UserId}; left Pending",
-                    row.Id, userId);
-            }
+
+            await _db.SaveChangesAsync(CancellationToken.None);
+            _db.ChangeTracker.Clear();
+
+            if (hadDeliveryFailure || claimed.Count < batchSize)
+                break;
         }
 
-        await _db.SaveChangesAsync(CancellationToken.None);
-        return sentCount;
+        return totalSent;
     }
 
     public async Task<int> RecoverStuckMessagesAsync(CancellationToken cancellationToken = default)
@@ -243,7 +334,7 @@ public sealed class OutboxProcessor : IOutboxProcessor
         }, cancellationToken);
     }
 
-    private async Task<bool> DeliverEmailRowAsync(OutboxMessage row, CancellationToken cancellationToken)
+    private async Task<bool> DeliverEmailRowAsync(OutboxMessage row, IEmailSendSession session, CancellationToken cancellationToken)
     {
         var baseDelay = TimeSpan.FromMinutes(_outboxSettings.Value.BaseRetryDelayMinutes);
 
@@ -257,7 +348,7 @@ public sealed class OutboxProcessor : IOutboxProcessor
                 return false;
             }
 
-            await _emailSender.SendAsync(message, cancellationToken);
+            await session.SendAsync(message, cancellationToken);
             row.MarkSent(DateTime.UtcNow);
             await _db.SaveChangesAsync(cancellationToken);
             return true;

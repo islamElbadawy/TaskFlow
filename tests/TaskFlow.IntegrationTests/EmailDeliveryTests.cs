@@ -59,6 +59,36 @@ public sealed class EmailDeliveryTests : IAsyncLifetime
         Assert.Equal("image/png", inlineLogo.ContentType);
     }
 
+    [Fact]
+    public async Task Smtp_sender_reuses_session_for_multiple_messages()
+    {
+        var sender = new SmtpEmailSender(Options.Create(new SmtpSettings
+        {
+            Enabled = true,
+            Host = _mailpit.Hostname,
+            Port = _mailpit.GetMappedPublicPort(1025),
+            Security = SecureSocketOptions.None,
+            FromAddress = "noreply@taskflow.dev",
+            FromName = "TaskFlow"
+        }));
+
+        var recipient = $"batch.{Guid.NewGuid():N}@taskflow.test";
+        await using (var session = await sender.OpenSessionAsync(CancellationToken.None))
+        {
+            for (var i = 1; i <= 3; i++)
+            {
+                await session.SendAsync(new EmailMessage(
+                    recipient, "Batch User", $"Batch message {i}", $"Hello {i}", $"<p>Hello {i}</p>"),
+                    CancellationToken.None);
+            }
+        }
+
+        using var mailpit = new HttpClient { BaseAddress = new Uri($"http://{_mailpit.Hostname}:{_mailpit.GetMappedPublicPort(8025)}") };
+        var list = await mailpit.GetFromJsonAsync<MailpitList>("/api/v1/messages");
+        var matching = list!.Messages.Where(m => m.To.Any(t => t.Address == recipient)).ToList();
+        Assert.Equal(3, matching.Count);
+    }
+
     private sealed record MailpitList(List<MailpitSummary> Messages);
 
     private sealed record MailpitSummary(string ID, string Subject, MailpitAddress From, List<MailpitAddress> To);

@@ -105,6 +105,39 @@ public sealed class DeadlineReminderTests(TaskFlowApiFactory factory)
         Assert.Equal(2, (await RemindersAsync(first)).Count);
     }
 
+    [Fact]
+    public async Task Advisory_lock_prevents_concurrent_runs_from_sending_duplicate_reminders()
+    {
+        var owner = await factory.RegisterAsync("LockOwner");
+        var assignee = await factory.RegisterAsync("Lockee");
+        var teamId = await TaskFlowApiFactory.CreateTeamAsync(owner.Client, "Lock Team");
+        await TaskFlowApiFactory.AddTeamMemberAsync(owner.Client, teamId, assignee.Email);
+
+        var task1 = await CreateTaskAsync(owner.Client, teamId, "Test: lock held", assignee.Id, DateTime.UtcNow.AddHours(3));
+
+        // While another holder owns the advisory lock, SendDueRemindersAsync skips cleanly.
+        var distributedLock = factory.Services.GetRequiredService<TaskFlow.Application.Common.Interfaces.IDistributedLock>();
+        await using (var lease = await distributedLock.TryAcquireAsync(DeadlineReminderService.LockName))
+        {
+            Assert.NotNull(lease);
+            Assert.Empty(await RunRemindersAsync());
+        }
+        Assert.Empty(await RemindersAsync(assignee));
+        Assert.Empty(ReminderEmails(assignee));
+
+        // Once released, the next run processes the due task normally.
+        Assert.Contains(task1, await RunRemindersAsync());
+        Assert.Single(await RemindersAsync(assignee));
+        Assert.Single(ReminderEmails(assignee));
+
+        // Four concurrent runs against a new due-soon task must send exactly one reminder + one email.
+        var task2 = await CreateTaskAsync(owner.Client, teamId, "Test: parallel lock", assignee.Id, DateTime.UtcNow.AddHours(3));
+        var parallelResults = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => RunRemindersAsync()));
+        Assert.Equal(1, parallelResults.Count(r => r.Contains(task2)));
+        Assert.Equal(2, (await RemindersAsync(assignee)).Count);
+        Assert.Equal(2, ReminderEmails(assignee).Count);
+    }
+
     private sealed record NotificationBody(Guid Id, string Message, string Type, bool IsRead, Guid? RelatedTaskId,
         Guid? RelatedTeamId, DateTime CreatedAt);
 
