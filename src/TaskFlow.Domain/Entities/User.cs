@@ -11,6 +11,7 @@ public class User : BaseEntity
     public string? GoogleId { get; set; }
     public bool IsActive { get; set; } = true;
     public bool IsSuperAdmin { get; set; } = false;
+    public Guid? AvatarMediaId { get; set; }
 
     public bool HasPassword => !string.IsNullOrEmpty(PasswordHash);
 

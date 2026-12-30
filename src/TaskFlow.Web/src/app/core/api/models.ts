@@ -51,6 +51,7 @@ export interface User {
   createdAt: string;
   hasPassword: boolean;
   isSuperAdmin: boolean;
+  avatarUrl?: string | null;
 }
 
 export type AnnouncementAudience = 'AllActiveUsers' | 'TeamAdminsOnly';
@@ -138,6 +139,7 @@ export interface TeamMember {
   role: TeamRole;
   isActive: boolean;
   joinedAt: string;
+  avatarUrl?: string | null;
 }
 
 export interface TeamDashboard {
@@ -167,6 +169,8 @@ export interface Task {
   updatedAt: string | null;
   commentsCount: number;
   position?: number;
+  assignedToAvatarUrl?: string | null;
+  createdByAvatarUrl?: string | null;
 }
 
 export interface TaskListItem {
@@ -186,6 +190,27 @@ export interface TaskListItem {
   createdAt: string;
   updatedAt: string | null;
   position?: number;
+  assignedToAvatarUrl?: string | null;
+  createdByAvatarUrl?: string | null;
+}
+
+export type MediaProcessingStatus = 'Pending' | 'Processing' | 'Ready' | 'Failed';
+
+export interface TaskAttachment {
+  id: string;
+  taskId: string;
+  fileName: string;
+  mimeType: string;
+  isImage: boolean;
+  uploadedSizeBytes: number;
+  compressedSizeBytes: number | null;
+  width: number | null;
+  height: number | null;
+  processingStatus: MediaProcessingStatus;
+  failureReason: string | null;
+  uploadedById: string;
+  uploadedByName: string;
+  createdAt: string;
 }
 
 export interface Comment {

@@ -91,7 +91,8 @@ public class GoogleLoginCommandHandler : ICommandHandler<GoogleLoginCommand, Res
             IsActive: user.IsActive,
             CreatedAt: user.CreatedAt,
             HasPassword: user.HasPassword,
-            IsSuperAdmin: user.IsSuperAdmin
+            IsSuperAdmin: user.IsSuperAdmin,
+            AvatarUrl: TaskFlow.Application.Common.Media.MediaUrls.Avatar(user.AvatarMediaId)
         );
 
         return Result<LoginResponse>.Success(new LoginResponse(token, userDto, expiresAt));

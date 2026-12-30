@@ -20,6 +20,8 @@ WORKDIR /app
 
 COPY --from=build /app/publish .
 
+RUN mkdir -p /var/lib/taskflow/media && chown -R $APP_UID:$APP_UID /var/lib/taskflow/media
+
 USER $APP_UID
 ENV ASPNETCORE_URLS=http://+:8080
 EXPOSE 8080

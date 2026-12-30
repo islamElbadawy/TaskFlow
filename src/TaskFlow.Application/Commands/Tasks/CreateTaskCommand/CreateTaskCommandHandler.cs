@@ -90,7 +90,9 @@ public class CreateTaskCommandHandler : ICommandHandler<CreateTaskCommand, Resul
             AssignedToName: assignedTo != null ? $"{assignedTo.FirstName} {assignedTo.LastName}" : null,
             CreatedAt: taskItem.CreatedAt,
             UpdatedAt: taskItem.UpdatedAt,
-            CommentsCount: 0
+            CommentsCount: 0,
+            AssignedToAvatarUrl: TaskFlow.Application.Common.Media.MediaUrls.Avatar(assignedTo?.AvatarMediaId),
+            CreatedByAvatarUrl: TaskFlow.Application.Common.Media.MediaUrls.Avatar(createdBy.AvatarMediaId)
         );
 
         return Result<TaskDto>.Success(taskDto);

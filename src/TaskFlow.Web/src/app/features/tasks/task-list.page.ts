@@ -264,7 +264,7 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
                       </td>
                       <td class="px-3">
                         <span class="flex items-center gap-2">
-                          <app-avatar [name]="item.assignedToName" size="sm" />
+                          <app-avatar [name]="item.assignedToName" [avatarUrl]="item.assignedToAvatarUrl" size="sm" />
                           <span [class.text-slate]="!item.assignedToName">
                             <bdi>{{ item.assignedToName || i18n.t('unassigned') }}</bdi>
                           </span>
@@ -299,7 +299,7 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
                       <app-status-dot [status]="item.status" />
                       <app-due-tick [dueDate]="item.dueDate" [status]="item.status" />
                       <span class="ms-auto">
-                        <app-avatar [name]="item.assignedToName" size="sm" />
+                        <app-avatar [name]="item.assignedToName" [avatarUrl]="item.assignedToAvatarUrl" size="sm" />
                       </span>
                     </div>
                   </a>

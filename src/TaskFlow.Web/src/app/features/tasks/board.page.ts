@@ -294,7 +294,7 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
                         </span>
                       }
                       <span class="ms-auto">
-                        <app-avatar [name]="task.assignedToName" size="sm" />
+                        <app-avatar [name]="task.assignedToName" [avatarUrl]="task.assignedToAvatarUrl" size="sm" />
                       </span>
                     </div>
 

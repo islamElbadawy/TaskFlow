@@ -17,7 +17,8 @@ public static class UserProjections
         u.IsActive,
         u.CreatedAt,
         !string.IsNullOrEmpty(u.PasswordHash),
-        u.IsSuperAdmin);
+        u.IsSuperAdmin,
+        u.AvatarMediaId != null ? "/api/media/avatars/" + u.AvatarMediaId.Value.ToString() : null);
 
     /// <summary>Projected, no-tracking read of one user, or null if it doesn't exist.</summary>
     public static async Task<UserDto?> GetDtoAsync(this IRepository<User> users, Guid userId,

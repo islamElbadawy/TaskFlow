@@ -302,7 +302,7 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
                       </div>
                       <app-due-tick [dueDate]="task.dueDate" [status]="task.status" />
                       @if (task.assignedToName) {
-                        <app-avatar [name]="task.assignedToName" size="sm" />
+                        <app-avatar [name]="task.assignedToName" [avatarUrl]="task.assignedToAvatarUrl" size="sm" />
                       }
                     </a>
                   </li>

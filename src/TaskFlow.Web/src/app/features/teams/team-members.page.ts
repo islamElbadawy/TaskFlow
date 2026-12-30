@@ -113,7 +113,7 @@ import { ConfirmDialogService } from '../../shared/ui/confirm-dialog';
                 <tr class="hover:bg-ink/[.02]">
                   <td class="px-5 py-3.5">
                     <div class="flex items-center gap-2.5">
-                      <app-avatar [name]="m.fullName" size="md" />
+                      <app-avatar [name]="m.fullName" [avatarUrl]="m.avatarUrl" size="md" />
                       <div class="min-w-0">
                         <div class="font-bold truncate">
                           <bdi>{{ m.fullName }}</bdi>

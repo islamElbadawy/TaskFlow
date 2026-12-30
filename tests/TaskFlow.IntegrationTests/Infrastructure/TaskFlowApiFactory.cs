@@ -22,6 +22,8 @@ public sealed class TaskFlowApiFactory : WebApplicationFactory<Program>, IAsyncL
 {
     private const string TestJwtSecret = "integration-tests-only-signing-key-0123456789abcdef";
 
+    private readonly string _mediaRootDir = Path.Combine(Path.GetTempPath(), $"taskflow-tests-media-{Guid.NewGuid():N}");
+
     private readonly PostgreSqlContainer _database = new PostgreSqlBuilder("postgres:17")
         .WithDatabase("taskflow_tests")
         .WithUsername("taskflow")
@@ -46,6 +48,7 @@ public sealed class TaskFlowApiFactory : WebApplicationFactory<Program>, IAsyncL
             ["Reminders:Enabled"] = "false",
             ["Smtp:Enabled"] = "true",
             ["Outbox:Enabled"] = "false",
+            ["Media:RootDir"] = _mediaRootDir,
             ["RateLimiting:Auth:PermitLimit"] = "100000"
         };
         foreach (var (key, value) in settings)
@@ -68,6 +71,15 @@ public sealed class TaskFlowApiFactory : WebApplicationFactory<Program>, IAsyncL
     {
         await base.DisposeAsync();
         await _database.DisposeAsync();
+        try
+        {
+            if (Directory.Exists(_mediaRootDir))
+                Directory.Delete(_mediaRootDir, recursive: true);
+        }
+        catch
+        {
+            // Best-effort cleanup of test temp dir.
+        }
     }
 
     public HttpClient CreateAnonymousClient() => CreateClient(new WebApplicationFactoryClientOptions

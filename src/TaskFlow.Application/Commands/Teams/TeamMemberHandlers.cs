@@ -48,7 +48,7 @@ public class AddTeamMemberCommandHandler : ICommandHandler<AddTeamMemberCommand,
         var email = command.Email.Trim().ToLowerInvariant();
         var user = (await _unitOfWork.Users.ListAsync(
             u => u.Email == email,
-            u => new { u.Id, u.FirstName, u.LastName, u.Email, u.IsActive },
+            u => new { u.Id, u.FirstName, u.LastName, u.Email, u.IsActive, u.AvatarMediaId },
             cancellationToken)).SingleOrDefault();
         if (user is null)
             return Result<TeamMemberDto>.NotFound("User not found");
@@ -81,7 +81,8 @@ public class AddTeamMemberCommandHandler : ICommandHandler<AddTeamMemberCommand,
             user.Email,
             membership.Role.ToString(),
             user.IsActive,
-            membership.CreatedAt));
+            membership.CreatedAt,
+            user.AvatarMediaId != null ? "/api/media/avatars/" + user.AvatarMediaId.Value.ToString() : null));
     }
 }
 
@@ -151,7 +152,8 @@ public class UpdateTeamMemberRoleCommandHandler : ICommandHandler<UpdateTeamMemb
                 m.User.Email,
                 m.Role.ToString(),
                 m.User.IsActive,
-                m.CreatedAt),
+                m.CreatedAt,
+                m.User.AvatarMediaId != null ? "/api/media/avatars/" + m.User.AvatarMediaId.Value.ToString() : null),
             cancellationToken)).Single();
 
         return Result<TeamMemberDto>.Success(dto);

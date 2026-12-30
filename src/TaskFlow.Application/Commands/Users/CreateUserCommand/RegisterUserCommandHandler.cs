@@ -54,7 +54,8 @@ public class RegisterUserCommandHandler : ICommandHandler<RegisterUserCommand, R
             IsActive: user.IsActive,
             CreatedAt: user.CreatedAt,
             HasPassword: user.HasPassword,
-            IsSuperAdmin: user.IsSuperAdmin
+            IsSuperAdmin: user.IsSuperAdmin,
+            AvatarUrl: TaskFlow.Application.Common.Media.MediaUrls.Avatar(user.AvatarMediaId)
         );
 
         return Result<UserDto>.Success(userDto);

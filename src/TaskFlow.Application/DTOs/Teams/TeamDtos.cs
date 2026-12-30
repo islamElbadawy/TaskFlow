@@ -38,7 +38,8 @@ public record TeamMemberDto(
     string Email,
     string Role,
     bool IsActive,
-    DateTime JoinedAt
+    DateTime JoinedAt,
+    string? AvatarUrl = null
 );
 
 /// <summary>GET /api/teams/{teamId}/dashboard: overview scoped to a single team.</summary>

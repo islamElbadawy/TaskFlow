@@ -51,7 +51,8 @@ public class UpdateUserCommandHandler : ICommandHandler<UpdateUserCommand,Result
             IsActive: user.IsActive,
             CreatedAt: user.CreatedAt,
             HasPassword: user.HasPassword,
-            IsSuperAdmin: user.IsSuperAdmin
+            IsSuperAdmin: user.IsSuperAdmin,
+            AvatarUrl: TaskFlow.Application.Common.Media.MediaUrls.Avatar(user.AvatarMediaId)
         );
 
         return Result<UserDto>.Success(userDto);

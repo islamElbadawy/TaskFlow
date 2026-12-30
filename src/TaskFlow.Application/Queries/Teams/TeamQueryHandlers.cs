@@ -178,7 +178,8 @@ public class GetTeamMembersQueryHandler : IQueryHandler<GetTeamMembersQuery, Res
                 m.User.Email,
                 m.Role.ToString(),
                 m.User.IsActive,
-                m.CreatedAt),
+                m.CreatedAt,
+                m.User.AvatarMediaId != null ? "/api/media/avatars/" + m.User.AvatarMediaId.Value.ToString() : null),
             cancellationToken);
 
         var ordered = members

@@ -10,5 +10,6 @@ public record UserDto(
     bool IsActive,
     DateTime CreatedAt,
     bool HasPassword = true,
-    bool IsSuperAdmin = false
+    bool IsSuperAdmin = false,
+    string? AvatarUrl = null
 );

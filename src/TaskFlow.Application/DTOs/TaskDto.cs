@@ -16,5 +16,7 @@ public record TaskDto(
     string? AssignedToName,
     DateTime CreatedAt,
     DateTime? UpdatedAt,
-    int CommentsCount
+    int CommentsCount,
+    string? AssignedToAvatarUrl = null,
+    string? CreatedByAvatarUrl = null
 );

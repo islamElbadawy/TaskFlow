@@ -47,6 +47,7 @@ import { AppDueTick } from '../../shared/ui/due-tick';
 import { AppEmptyState } from '../../shared/ui/empty-state';
 import { AppErrorState } from '../../shared/ui/error-state';
 import { AppSkeleton } from '../../shared/ui/skeleton';
+import { TaskAttachmentsComponent } from './components/task-attachments';
 
 const PRIORITY_BAR: Record<TaskPriority, string> = {
   Low: 'bg-todo/50',
@@ -64,6 +65,7 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
     AppErrorState,
     AppEmptyState,
     AppDueTick,
+    TaskAttachmentsComponent,
     DateFmtPipe,
     RelTimePipe,
     LucideChevronLeft,
@@ -126,6 +128,14 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
             } @else {
               <p class="mt-4 text-slate">{{ i18n.t('noDescription') }}</p>
             }
+
+            <!-- Attachments -->
+            <app-task-attachments
+              [teamId]="t.teamId"
+              [taskId]="t.id"
+              [currentUserId]="auth.user()?.id ?? null"
+              [canEditTask]="mayEdit()"
+            />
 
             <!-- Comments -->
             <h2 class="text-lg font-bold mt-10 mb-4">
@@ -328,7 +338,7 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
 })
 export class TaskPage {
   protected readonly i18n = inject(TranslationService);
-  private readonly auth = inject(AuthStore);
+  protected readonly auth = inject(AuthStore);
   private readonly teamContext = inject(TeamContextStore);
   private readonly tasksApi = inject(TasksApi);
   private readonly commentsApi = inject(CommentsApi);

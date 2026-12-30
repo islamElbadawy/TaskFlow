@@ -56,7 +56,8 @@ public class LoginCommandHandler : ICommandHandler<LoginCommand, Result<LoginRes
             IsActive: user.IsActive,
             CreatedAt: user.CreatedAt,
             HasPassword: user.HasPassword,
-            IsSuperAdmin: user.IsSuperAdmin
+            IsSuperAdmin: user.IsSuperAdmin,
+            AvatarUrl: TaskFlow.Application.Common.Media.MediaUrls.Avatar(user.AvatarMediaId)
         );
 
         var response = new LoginResponse(

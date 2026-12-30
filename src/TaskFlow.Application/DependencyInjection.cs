@@ -22,6 +22,9 @@ public static class DependencyInjection
         // Deadline reminders (run by the background job)
         services.AddScoped<DeadlineReminderService>();
 
+        // User avatars and task attachments
+        services.AddScoped<TaskFlow.Application.Services.MediaAppService>();
+
         // Auto-register all command handlers
         RegisterHandlers(services, typeof(ICommandHandler<,>));
 
