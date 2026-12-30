@@ -1,4 +1,5 @@
 ﻿using TaskFlow.Application.Common.Interfaces;
+using TaskFlow.Application.Common.Notifications;
 using TaskFlow.Application.Common.Results;
 using TaskFlow.Application.DTOs;
 using TaskFlow.Domain.Entities;
@@ -43,6 +44,7 @@ public class RegisterUserCommandHandler : ICommandHandler<RegisterUserCommand, R
         };
 
         await _unitOfWork.Users.AddAsync(user, cancellationToken);
+        await _unitOfWork.Notifications.AddAsync(WelcomeNotification.Create(user.Id), cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         var userDto = new UserDto(

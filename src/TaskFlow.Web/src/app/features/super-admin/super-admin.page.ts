@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { LucideMegaphone, LucideShieldAlert, LucideShieldCheck } from '@lucide/angular';
+import { LucideMegaphone, LucideShieldAlert, LucideShieldCheck, LucideSparkles } from '@lucide/angular';
 import { finalize } from 'rxjs';
 import { AdminApi } from '../../core/api/admin.api';
 import {
@@ -32,6 +32,7 @@ type AdminTab = 'teams' | 'announcements';
     LucideShieldCheck,
     LucideShieldAlert,
     LucideMegaphone,
+    LucideSparkles,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -212,7 +213,17 @@ type AdminTab = 'teams' | 'announcements';
             class="bg-panel border border-line rounded-2xl p-5 h-fit space-y-4"
             (submit)="onSendAnnouncement($event)"
           >
-            <h2 class="text-base font-bold">{{ i18n.t('sendAnnouncement') }}</h2>
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <h2 class="text-base font-bold">{{ i18n.t('sendAnnouncement') }}</h2>
+              <button
+                type="button"
+                class="tf-transition inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-bold text-flow bg-flow/10 hover:bg-flow/20 cursor-pointer"
+                (click)="fillReleaseTemplate()"
+              >
+                <svg lucideSparkles class="size-3.5" [strokeWidth]="2" aria-hidden="true"></svg>
+                <span>{{ i18n.t('loadReleaseTemplate') }}</span>
+              </button>
+            </div>
 
             <label class="block">
               <span class="block text-xs font-bold mb-1">{{ i18n.t('title') }}</span>
@@ -231,7 +242,7 @@ type AdminTab = 'teams' | 'announcements';
               <textarea
                 name="annMessage"
                 required
-                rows="4"
+                rows="7"
                 maxlength="1000"
                 class="tf-transition px-3 py-2 rounded-[var(--radius-control)] bg-paper border border-line text-sm w-full resize-y"
                 [(ngModel)]="annMessage"
@@ -418,6 +429,13 @@ export class SuperAdminPage {
           this.toast.error(err instanceof ApiError ? err.detail : this.i18n.t('genericError'));
         },
       });
+  }
+
+  protected fillReleaseTemplate(): void {
+    this.annTitle = this.i18n.t('releaseTemplateTitle');
+    this.annMessage = this.i18n.t('releaseTemplateMessage');
+    this.annAudience = 'AllActiveUsers';
+    this.annSendEmail = true;
   }
 
   protected onSendAnnouncement(event: Event): void {

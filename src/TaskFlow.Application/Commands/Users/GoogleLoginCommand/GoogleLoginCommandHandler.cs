@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Options;
 using TaskFlow.Application.Common.Interfaces;
+using TaskFlow.Application.Common.Notifications;
 using TaskFlow.Application.Common.Results;
 using TaskFlow.Application.Common.Settings;
 using TaskFlow.Application.DTOs;
@@ -77,6 +78,7 @@ public class GoogleLoginCommandHandler : ICommandHandler<GoogleLoginCommand, Res
             };
 
             await _unitOfWork.Users.AddAsync(user, cancellationToken);
+            await _unitOfWork.Notifications.AddAsync(WelcomeNotification.Create(user.Id), cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
         }
 

@@ -11,6 +11,7 @@ import {
   LucidePencil,
   LucideShield,
   LucideShieldAlert,
+  LucideSparkles,
   LucideUserPlus,
 } from '@lucide/angular';
 import { LIMITS } from '../../core/api/limits';
@@ -21,6 +22,7 @@ import { RelTimePipe } from '../../core/i18n/rel-time.pipe';
 import { TranslationService } from '../../core/i18n/translation.service';
 import { NotificationsStore } from '../../core/realtime/notifications.store';
 import { ToastService } from '../../core/toast/toast.service';
+import { WelcomeTourService } from '../../shared/tour/welcome-tour.service';
 import { StaggerDirective } from '../../shared/motion/stagger.directive';
 import { AppButton } from '../../shared/ui/button';
 import { AppEmptyState } from '../../shared/ui/empty-state';
@@ -49,6 +51,7 @@ type NoteFilter = 'all' | 'unread' | 'read';
     LucideShield,
     LucideMegaphone,
     LucideShieldAlert,
+    LucideSparkles,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -150,6 +153,9 @@ type NoteFilter = 'all' | 'unread' | 'read';
                         @case ('TeamReactivated') {
                           <svg lucideCheck class="size-[18px] text-flow" [strokeWidth]="2"></svg>
                         }
+                        @case ('Welcome') {
+                          <svg lucideSparkles class="size-[18px] text-flow" [strokeWidth]="1.8"></svg>
+                        }
                       }
                     </span>
                     <span class="flex-1 min-w-0">
@@ -187,6 +193,7 @@ export class NotificationsPage {
   protected readonly i18n = inject(TranslationService);
   protected readonly notificationsStore = inject(NotificationsStore);
   private readonly toast = inject(ToastService);
+  private readonly welcomeTour = inject(WelcomeTourService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
 
@@ -246,7 +253,8 @@ export class NotificationsPage {
   }
 
   protected onOpen(item: Notification): void {
-    const hasTarget = Boolean(item.relatedTaskId || item.relatedTeamId);
+    const isWelcome = item.type === 'Welcome';
+    const hasTarget = isWelcome || Boolean(item.relatedTaskId || item.relatedTeamId);
     this.notificationsStore.markRead(item).subscribe({
       complete: () => {
         if (!hasTarget) {
@@ -254,7 +262,9 @@ export class NotificationsPage {
         }
       },
     });
-    if (item.relatedTeamId && item.relatedTaskId) {
+    if (isWelcome) {
+      this.welcomeTour.start();
+    } else if (item.relatedTeamId && item.relatedTaskId) {
       void this.router.navigate(['/teams', item.relatedTeamId, 'tasks', item.relatedTaskId]);
     } else if (item.relatedTeamId) {
       void this.router.navigate(['/teams', item.relatedTeamId]);

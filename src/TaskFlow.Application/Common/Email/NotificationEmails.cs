@@ -102,6 +102,83 @@ public static class NotificationEmails
         return new EmailMessage(toEmail, toName, subject, text, BuildBrandedHtml(taskBadge, taskBadgeBg, taskBadgeColor, htmlBody));
     }
 
+    public static EmailMessage CreateAnnouncement(string toEmail, string toName, string title, string message,
+        string appUrl)
+    {
+        var cleanTitle = title.Trim();
+        var cleanBody = message.Trim();
+        var cleanUrl = appUrl.Trim();
+        var subject = $"Taskaty — {cleanTitle}";
+
+        var text =
+            $"Hi {toName},\r\n\r\n" +
+            $"{cleanTitle}\r\n\r\n" +
+            $"{cleanBody}\r\n\r\n" +
+            $"Open Taskaty: {cleanUrl}\r\n";
+
+        var encodedUrl = Encode(cleanUrl);
+        var htmlBody =
+            $"<h1 dir=\"auto\" style=\"margin:0 0 12px;font-size:20px;line-height:1.35;font-weight:700;color:#17201f;\">{Encode(cleanTitle)}</h1>" +
+            $"<p style=\"margin:0 0 16px;font-size:15px;line-height:1.6;color:#17201f;\">Hi {Encode(toName)},</p>" +
+            FormatAnnouncementBodyHtml(cleanBody) +
+            "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:8px 0 6px;\"><tr>" +
+            $"<td style=\"border-radius:10px;background-color:#0d7a72;\"><a href=\"{encodedUrl}\" style=\"display:inline-block;padding:12px 24px;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:10px;\">Open Taskaty</a></td>" +
+            "</tr></table>";
+
+        return new EmailMessage(
+            toEmail,
+            toName,
+            subject,
+            text,
+            BuildBrandedHtml("What's New", "#dff0ee", "#0d7a72", htmlBody));
+    }
+
+    private static string FormatAnnouncementBodyHtml(string message)
+    {
+        var lines = message.Split(["\r\n", "\n"], StringSplitOptions.None);
+        var sb = new System.Text.StringBuilder();
+        var bullets = new List<string>();
+
+        void FlushBullets()
+        {
+            if (bullets.Count == 0)
+                return;
+
+            sb.Append("<ul dir=\"auto\" style=\"margin:0 0 18px;padding:14px 22px;background-color:#f4f6f6;border:1px solid #e2e8e7;border-radius:12px;color:#17201f;font-size:14px;line-height:1.65;\">");
+            for (var i = 0; i < bullets.Count; i++)
+            {
+                var margin = i == bullets.Count - 1 ? "0" : "0 0 8px";
+                sb.Append($"<li style=\"margin:{margin};\">{Encode(bullets[i])}</li>");
+            }
+            sb.Append("</ul>");
+            bullets.Clear();
+        }
+
+        foreach (var rawLine in lines)
+        {
+            var trimmed = rawLine.Trim();
+            if (string.IsNullOrEmpty(trimmed))
+            {
+                FlushBullets();
+                continue;
+            }
+
+            if (trimmed.StartsWith("- ", StringComparison.Ordinal)
+                || trimmed.StartsWith("* ", StringComparison.Ordinal)
+                || trimmed.StartsWith("• ", StringComparison.Ordinal))
+            {
+                bullets.Add(trimmed[2..].Trim());
+                continue;
+            }
+
+            FlushBullets();
+            sb.Append($"<p dir=\"auto\" style=\"margin:0 0 14px;font-size:15px;line-height:1.65;color:#33403f;\">{Encode(trimmed)}</p>");
+        }
+
+        FlushBullets();
+        return sb.ToString();
+    }
+
     public static EmailMessage CreatePasswordReset(string toEmail, string toName, string resetUrl, int expiryMinutes)
     {
         const string subject = "Reset your Taskaty password";

@@ -323,6 +323,47 @@ export const AR = {
   notifDeadline: (task: string) => `يقترب موعد «${task}»`,
   notifTeamMemberAdded: (actor: string, team: string) => `أضافك ${actor} إلى فريق «${team}»`,
   notifTeamRoleChanged: (actor: string, team: string) => `غيّر ${actor} دورك في فريق «${team}»`,
+  notifWelcome:
+    'أهلاً بك في Taskaty! أنشئ فريقاً أو انضم لفريق من لوحة التحكم، نظّم المهام على لوحة Kanban، أضف مرفقات للمهام، وخصّص صورتك الشخصية. اضغط هنا في أي وقت لفتح الجولة التعريفية.',
+
+  // Release notes template (Super Admin)
+  loadReleaseTemplate: 'تعبئة قالب التحديثات',
+  releaseTemplateTitle: 'تحديثات جديدة في Taskaty',
+  releaseTemplateMessage:
+    'أطلقنا مجموعة تحديثات مهمة لتسهيل شغل فرقك:\n' +
+    '- مساحات عمل متعددة الفرق بصلاحيات مستقلة لكل فريق (مسؤول، مدير، عضو)\n' +
+    '- تسجيل دخول أسرع باستخدام Google\n' +
+    '- صور شخصية ومرفقات للمهام (PNG، JPG، WebP، PDF) مع ضغط تلقائي للصور\n' +
+    '- استعادة وتغيير كلمة المرور عبر رابط آمن على البريد الإلكتروني\n' +
+    '- رسائل بريد بهوية Taskaty وإشعارات فورية وجولة تعريفية تفاعلية\n' +
+    'افتح Taskaty واستكشف الميزات الجديدة!',
+
+  // Welcome Tour
+  quickTour: 'جولة تعريفية',
+  tourSkip: 'تخطي',
+  tourBack: 'السابق',
+  tourNext: 'التالي',
+  tourStart: 'ابدأ الجولة',
+  tourFinish: 'لنبدأ!',
+  tourStepOf: (current: number, total: number) => `${arNum.format(current)} من ${arNum.format(total)}`,
+  tourWelcomeTitle: 'أهلاً بك في Taskaty!',
+  tourWelcomeBody:
+    'خذ جولة سريعة لتتعرف على الفرق ولوحات المهام والإشعارات وإعدادات حسابك بسهولة.',
+  tourCreateTeamTitle: 'أنشئ أول فريق لك',
+  tourCreateTeamBody:
+    'أنشئ مساحة عمل لكل مشروع أو مجموعة. كل فريق له لوحة مهام وأعضاء وصلاحيات خاصة به (مسؤول، مدير، عضو).',
+  tourTeamSwitcherTitle: 'بدّل بين فرقك في أي وقت',
+  tourTeamSwitcherBody:
+    'تنقّل بسرعة بين كل الفرق التي تنتمي إليها أو أنشئ فريقاً جديداً مباشرة من الشريط العلوي.',
+  tourYourWorkTitle: 'تابع كل مهامك في مكان واحد',
+  tourYourWorkBody:
+    'اعرف ملخص المهام المطلوبة والجارية والمنجزة والمتأخرة عبر جميع فرقك بنظرة واحدة.',
+  tourNotificationsTitle: 'ابقَ على اطلاع بالإشعارات الفورية',
+  tourNotificationsBody:
+    'تصلك تحديثات لحظية عند إسناد المهام والتعليقات والمواعيد ودعوات الفرق وإعلانات النظام.',
+  tourAccountTitle: 'خصّص حسابك وأعد الجولة متى شئت',
+  tourAccountBody:
+    'ارفع صورتك الشخصية وعدّل كلمة المرور والمظهر، أو أعد فتح الجولة التعريفية في أي وقت من هنا.',
 
   // Profile
   yourDetails: 'بياناتك',

@@ -52,6 +52,18 @@ public sealed class GoogleAuthTests(TaskFlowApiFactory factory)
         authed.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.Token);
         Assert.Equal(HttpStatusCode.OK, (await authed.GetAsync("/api/users/me")).StatusCode);
 
+        // First-time Google user receives exactly one Welcome notification.
+        var firstNotes = (await authed.GetFromJsonAsync<ApiResult<Page<NotificationBody>>>("/api/notifications"))!.Data!.Items;
+        var welcome = Assert.Single(firstNotes);
+        Assert.Equal("Welcome", welcome.Type);
+        Assert.False(welcome.IsRead);
+
+        // Second Google login does not duplicate the Welcome notification.
+        var secondLoginResp = await anonymous.PostAsJsonAsync("/api/auth/google", new { idToken = token });
+        Assert.Equal(HttpStatusCode.OK, secondLoginResp.StatusCode);
+        var secondNotes = (await authed.GetFromJsonAsync<ApiResult<Page<NotificationBody>>>("/api/notifications"))!.Data!.Items;
+        Assert.Single(secondNotes, n => n.Type == "Welcome");
+
         // Password login and change-password are rejected for passwordless accounts.
         await (await anonymous.PostAsJsonAsync("/api/auth/login", new { email, password = "any-password" }))
             .ShouldBeProblemAsync(HttpStatusCode.Unauthorized, "Unauthorized", "Invalid email or password");
@@ -127,4 +139,6 @@ public sealed class GoogleAuthTests(TaskFlowApiFactory factory)
 
     private sealed record ProvidersData(GoogleProviderData Google);
     private sealed record GoogleProviderData(bool Enabled, string? ClientId);
+    private sealed record NotificationBody(Guid Id, string Type, string Message, bool IsRead);
+    private sealed record Page<T>(List<T> Items);
 }

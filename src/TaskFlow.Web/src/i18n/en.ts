@@ -287,6 +287,47 @@ export const EN = {
   notifDeadline: (task: string) => `“${task}” deadline is approaching`,
   notifTeamMemberAdded: (actor: string, team: string) => `${actor} added you to “${team}”`,
   notifTeamRoleChanged: (actor: string, team: string) => `${actor} changed your role in “${team}”`,
+  notifWelcome:
+    'Welcome to Taskaty! Create or join a team from your Dashboard, organize tasks on the Kanban Board, attach files to tasks, and personalize your profile photo. Click here anytime to open the quick tour.',
+
+  // Release notes template (Super Admin)
+  loadReleaseTemplate: 'Use What’s New template',
+  releaseTemplateTitle: 'What’s New in Taskaty',
+  releaseTemplateMessage:
+    'We’ve rolled out major upgrades to help your teams move faster:\n' +
+    '- Multi-team workspaces with per-team roles (Admin, Manager, Member)\n' +
+    '- Sign in faster with Google Sign-In\n' +
+    '- Profile photos and task attachments (PNG, JPG, WebP, PDF) with automatic image compression\n' +
+    '- Forgot & Reset password via secure email link\n' +
+    '- Branded Taskaty emails, live notifications, and an interactive Welcome Tour\n' +
+    'Open Taskaty to explore the new experience!',
+
+  // Welcome Tour
+  quickTour: 'Quick tour',
+  tourSkip: 'Skip',
+  tourBack: 'Back',
+  tourNext: 'Next',
+  tourStart: 'Start tour',
+  tourFinish: 'Get started',
+  tourStepOf: (current: number, total: number) => `${enNum.format(current)} of ${enNum.format(total)}`,
+  tourWelcomeTitle: 'Welcome to Taskaty!',
+  tourWelcomeBody:
+    'Let’s take a quick 30-second tour to see how teams, boards, notifications, and your profile work together.',
+  tourCreateTeamTitle: 'Create your first team',
+  tourCreateTeamBody:
+    'Start a workspace for any project or group. Every team has its own board, tasks, and member roles (Admin, Manager, Member).',
+  tourTeamSwitcherTitle: 'Switch between teams anytime',
+  tourTeamSwitcherBody:
+    'Jump quickly between all teams you belong to or start a new one right from the top bar.',
+  tourYourWorkTitle: 'Track everything assigned to you',
+  tourYourWorkBody:
+    'See your Todo, In Progress, Done, overdue, and upcoming tasks across all your teams at a glance.',
+  tourNotificationsTitle: 'Stay in sync with live notifications',
+  tourNotificationsBody:
+    'Get instant updates for assigned tasks, comments, deadlines, team invites, and system announcements.',
+  tourAccountTitle: 'Personalize your profile & replay the tour',
+  tourAccountBody:
+    'Upload a profile photo, manage your password and theme, or replay this Quick tour anytime from here.',
 
   // Profile
   yourDetails: 'Your details',

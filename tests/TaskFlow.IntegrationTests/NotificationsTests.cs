@@ -25,7 +25,7 @@ public sealed class NotificationsTests(TaskFlowApiFactory factory)
         Assert.Equal(teamId, n.RelatedTeamId);
         Assert.Equal("Alice Tester assigned you \"Test: assigned to Bob\"", n.Message);
         Assert.False(n.IsRead);
-        Assert.Empty(await NotificationsAsync(creator));
+        Assert.DoesNotContain(await NotificationsAsync(creator), x => x.Type != "Welcome");
     }
 
     [Fact]
@@ -44,7 +44,7 @@ public sealed class NotificationsTests(TaskFlowApiFactory factory)
 
         Assert.Single(await NotificationsAsync(second), n => n.Type == "TaskAssigned");
         Assert.Single(await NotificationsAsync(first), n => n.Type == "TaskAssigned");
-        Assert.Empty(await NotificationsAsync(creator));
+        Assert.DoesNotContain(await NotificationsAsync(creator), x => x.Type != "Welcome");
     }
 
     [Fact]
@@ -63,7 +63,7 @@ public sealed class NotificationsTests(TaskFlowApiFactory factory)
             (await admin.Client.PostAsJsonAsync($"/api/tasks/{taskId}/comments", new { content = "From an admin" })).StatusCode);
         await CommentAsync(assignee, taskId, "From the assignee");
 
-        var creators = await NotificationsAsync(creator);
+        var creators = (await NotificationsAsync(creator)).Where(x => x.Type != "Welcome").ToList();
         Assert.Equal(2, creators.Count);
         Assert.All(creators, n => Assert.Equal("CommentAdded", n.Type));
         Assert.Contains(creators, n => n.Message == "Grace Tester commented on \"Test: commented\"");
@@ -82,7 +82,7 @@ public sealed class NotificationsTests(TaskFlowApiFactory factory)
         var taskId = await CreateTaskAsync(creator, teamId, "Test: completed", assignee.Id);
 
         await PatchStatusAsync(assignee, taskId, "Done");
-        var creators = await NotificationsAsync(creator);
+        var creators = (await NotificationsAsync(creator)).Where(x => x.Type != "Welcome").ToList();
         Assert.Equal("TaskCompleted", Assert.Single(creators).Type);
         Assert.Equal("Judy Tester marked \"Test: completed\" as done", creators[0].Message);
 
@@ -101,7 +101,7 @@ public sealed class NotificationsTests(TaskFlowApiFactory factory)
         await TaskFlowApiFactory.AddTeamMemberAsync(owner.Client, teamId, coManager.Email, "Manager");
 
         var taskId = await CreateTaskAsync(owner, teamId, "Test: dedupe", owner.Id);
-        Assert.Empty(await NotificationsAsync(owner));
+        Assert.DoesNotContain(await NotificationsAsync(owner), x => x.Type != "Welcome");
 
         var put = await coManager.Client.PutAsJsonAsync($"/api/tasks/{taskId}", new
         {
@@ -109,7 +109,7 @@ public sealed class NotificationsTests(TaskFlowApiFactory factory)
             assignedToId = owner.Id
         });
         Assert.Equal(HttpStatusCode.OK, put.StatusCode);
-        Assert.Equal("TaskCompleted", Assert.Single(await NotificationsAsync(owner)).Type);
+        Assert.Equal("TaskCompleted", Assert.Single(await NotificationsAsync(owner), x => x.Type != "Welcome").Type);
 
         var same = await coManager.Client.PutAsJsonAsync($"/api/tasks/{taskId}", new
         {
@@ -117,7 +117,7 @@ public sealed class NotificationsTests(TaskFlowApiFactory factory)
             assignedToId = owner.Id
         });
         Assert.Equal(HttpStatusCode.OK, same.StatusCode);
-        Assert.Single(await NotificationsAsync(owner));
+        Assert.Single(await NotificationsAsync(owner), x => x.Type != "Welcome");
     }
 
     [Fact]
@@ -132,24 +132,37 @@ public sealed class NotificationsTests(TaskFlowApiFactory factory)
         for (var i = 1; i <= 3; i++)
             await CreateTaskAsync(creator, teamId, $"Test: read api {i}", me.Id);
 
-        Assert.Equal(4, await UnreadCountAsync(me)); // 1 TeamMemberAdded + 3 TaskAssigned
+        Assert.Equal(5, await UnreadCountAsync(me)); // 1 Welcome + 1 TeamMemberAdded + 3 TaskAssigned
         var mine = await NotificationsAsync(me);
-        Assert.Equal(4, mine.Count);
+        Assert.Equal(5, mine.Count);
 
         var page2 = await ReadAsync<Page>(await me.Client.GetAsync("/api/notifications?page=2&pageSize=2"));
-        Assert.Equal(4, page2.TotalCount);
+        Assert.Equal(5, page2.TotalCount);
         Assert.Equal(2, page2.Items.Count);
 
         var marked = await ReadAsync<NotificationBody>(await me.Client.PatchAsync($"/api/notifications/{mine[0].Id}/read", null));
         Assert.True(marked.IsRead);
-        Assert.Equal(3, await UnreadCountAsync(me));
+        Assert.Equal(4, await UnreadCountAsync(me));
 
         await (await someoneElse.Client.PatchAsync($"/api/notifications/{mine[1].Id}/read", null))
             .ShouldBeProblemAsync(HttpStatusCode.NotFound, "NotFound", "Notification not found");
-        Assert.Empty(await NotificationsAsync(someoneElse));
+        Assert.Single(await NotificationsAsync(someoneElse), n => n.Type == "Welcome");
 
-        Assert.Equal(3, await ReadAsync<int>(await me.Client.PostAsync("/api/notifications/read-all", null)));
+        Assert.Equal(4, await ReadAsync<int>(await me.Client.PostAsync("/api/notifications/read-all", null)));
         Assert.Equal(0, await UnreadCountAsync(me));
+    }
+
+    [Fact]
+    public async Task New_registered_user_receives_a_welcome_notification()
+    {
+        var user = await factory.RegisterAsync("WelcomeUser");
+
+        var notifications = await NotificationsAsync(user);
+        var welcome = Assert.Single(notifications);
+        Assert.Equal("Welcome", welcome.Type);
+        Assert.False(welcome.IsRead);
+        Assert.Contains("Taskaty", welcome.Message);
+        Assert.Contains("tour", welcome.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

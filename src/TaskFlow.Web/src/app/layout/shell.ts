@@ -15,6 +15,7 @@ import {
   LucideActivity,
   LucideBell,
   LucideChevronDown,
+  LucideCompass,
   LucideLogOut,
   LucideShieldCheck,
   LucideUser,
@@ -29,6 +30,8 @@ import { TranslationService } from '../core/i18n/translation.service';
 import { NotificationsStore } from '../core/realtime/notifications.store';
 import { TeamContextStore } from '../core/teams/team-context.store';
 import { ToastService } from '../core/toast/toast.service';
+import { WelcomeTourComponent } from '../shared/tour/welcome-tour.component';
+import { WelcomeTourService } from '../shared/tour/welcome-tour.service';
 import { AppAvatar } from '../shared/ui/avatar';
 import { BrandMark } from '../shared/ui/brand-mark';
 import { AppPrefs } from '../shared/ui/prefs';
@@ -42,9 +45,11 @@ import { AppPrefs } from '../shared/ui/prefs';
     BrandMark,
     AppPrefs,
     AppAvatar,
+    WelcomeTourComponent,
     RelTimePipe,
     LucideActivity,
     LucideChevronDown,
+    LucideCompass,
     LucideBell,
     LucideShieldCheck,
     LucideUser,
@@ -116,6 +121,7 @@ import { AppPrefs } from '../shared/ui/prefs';
           <div class="relative" #teamWrap>
             <button
               type="button"
+              data-tour="team-switcher"
               class="tf-transition flex items-center gap-2 h-9 px-3 rounded-[var(--radius-control)] bg-sunk border border-line hover:border-slate/40 text-sm cursor-pointer max-w-[200px] sm:max-w-[260px]"
               [attr.aria-expanded]="teamMenuOpen()"
               aria-haspopup="menu"
@@ -180,6 +186,7 @@ import { AppPrefs } from '../shared/ui/prefs';
             <div class="relative" #bellWrap>
               <button
                 type="button"
+                data-tour="notifications-bell"
                 class="tf-transition tf-press relative size-10 grid place-items-center rounded-[var(--radius-control)] text-slate hover:text-ink hover:bg-ink/5 cursor-pointer"
                 [attr.aria-expanded]="bellOpen()"
                 aria-haspopup="true"
@@ -271,6 +278,7 @@ import { AppPrefs } from '../shared/ui/prefs';
             <div class="relative sm:border-s border-line sm:ps-2 ms-1" #acctWrap>
               <button
                 type="button"
+                data-tour="account-menu"
                 class="tf-transition flex items-center gap-2.5 px-2 rounded-[var(--radius-control)] h-10 hover:bg-ink/5 cursor-pointer"
                 aria-haspopup="menu"
                 [attr.aria-expanded]="accountOpen()"
@@ -301,6 +309,20 @@ import { AppPrefs } from '../shared/ui/prefs';
                   </div>
 
                   <div class="border-t border-line mt-1 pt-1">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      class="tf-transition w-full text-start flex items-center gap-2.5 h-9 px-3 rounded-lg hover:bg-ink/5 text-[14px] cursor-pointer"
+                      (click)="onStartTour()"
+                    >
+                      <svg
+                        lucideCompass
+                        class="size-[18px] text-slate"
+                        [strokeWidth]="1.8"
+                        aria-hidden="true"
+                      ></svg>
+                      <span>{{ i18n.t('quickTour') }}</span>
+                    </button>
                     <a
                       routerLink="/profile"
                       role="menuitem"
@@ -341,6 +363,8 @@ import { AppPrefs } from '../shared/ui/prefs';
         <router-outlet />
       </main>
     </div>
+
+    <app-welcome-tour />
   `,
 })
 export class AppShell {
@@ -348,6 +372,7 @@ export class AppShell {
   protected readonly i18n = inject(TranslationService);
   protected readonly notifications = inject(NotificationsStore);
   protected readonly teamContext = inject(TeamContextStore);
+  private readonly welcomeTour = inject(WelcomeTourService);
   private readonly toast = inject(ToastService);
   private readonly router = inject(Router);
 
@@ -483,13 +508,20 @@ export class AppShell {
   protected onOpenNotification(item: Notification): void {
     this.closePopovers();
     this.notifications.markRead(item).subscribe();
-    if (item.relatedTeamId && item.relatedTaskId) {
+    if (item.type === 'Welcome') {
+      this.welcomeTour.start();
+    } else if (item.relatedTeamId && item.relatedTaskId) {
       void this.router.navigate(['/teams', item.relatedTeamId, 'tasks', item.relatedTaskId]);
     } else if (item.relatedTeamId) {
       void this.router.navigate(['/teams', item.relatedTeamId]);
     } else if (item.relatedTaskId) {
       void this.router.navigate(['/tasks', item.relatedTaskId]);
     }
+  }
+
+  protected onStartTour(): void {
+    this.closePopovers();
+    this.welcomeTour.start();
   }
 
   protected onMarkAllRead(): void {

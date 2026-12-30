@@ -158,6 +158,50 @@ public sealed class SuperAdminTests(TaskFlowApiFactory factory)
         Assert.Contains(history, a => a.Id == allAnn.Id);
     }
 
+    [Fact]
+    public async Task Announcement_email_renders_full_untruncated_bulleted_body_and_title_subject()
+    {
+        var superAdmin = await factory.LoginAsync(SeedUsers.Admin);
+        var recipient = await factory.RegisterAsync("ReleaseNoteUser");
+
+        var title = "Taskaty Major Release";
+        var tailMarker = "TAIL_MARKER_PAST_500_CHARS";
+        var message =
+            "We shipped a major update with multiple improvements:\n" +
+            "- Multi-team workspaces with independent per-team roles including Admin, Manager, and Member permissions.\n" +
+            "- Faster sign-in with Google Sign-In directly from the login and registration screens.\n" +
+            "- Profile photos and task attachments supporting PNG, JPG, WebP, and PDF with automatic server-side compression.\n" +
+            "- Forgot and reset password workflow using single-use hashed links delivered over branded email.\n" +
+            "- Branded Taskaty HTML emails with inline logo, live SignalR notifications, and an interactive Welcome Tour.\n" +
+            $"Final note: {tailMarker}";
+        Assert.True(message.Length > 500, $"Expected test message > 500 chars, got {message.Length}");
+
+        var created = await ReadAsync<AnnouncementBody>(await superAdmin.PostAsJsonAsync("/api/admin/announcements",
+            new
+            {
+                title,
+                message,
+                targetAudience = "AllActiveUsers",
+                sendEmail = true
+            }));
+        Assert.True(created.SendEmail);
+
+        // In-app notification stays within the 500-char column limit.
+        var notes = await ReadAsync<Page<NotificationBody>>(await recipient.Client.GetAsync("/api/notifications"));
+        var annNote = Assert.Single(notes.Items, n => n.Type == "SystemAnnouncement" && n.Message.Contains(title));
+        Assert.True(annNote.Message.Length <= 500);
+
+        // Email carries the full untruncated release notes with HTML list formatting and CTA.
+        var email = Assert.Single(factory.Emails.SentTo(recipient.Email), m => m.Subject.Contains(title));
+        Assert.Contains("Taskaty — " + title, email.Subject);
+        Assert.Contains("<ul", email.HtmlBody);
+        Assert.Contains("<li", email.HtmlBody);
+        Assert.Contains(tailMarker, email.HtmlBody);
+        Assert.Contains(tailMarker, email.TextBody);
+        Assert.Contains("cid:taskaty-logo", email.HtmlBody);
+        Assert.Contains("Open Taskaty", email.HtmlBody);
+    }
+
     private sealed record IdOnly(Guid Id);
     private sealed record AdminTeamBody(Guid Id, string Name, bool IsSuspended, string? SuspensionReason,
         int MemberCount, int TaskCount);

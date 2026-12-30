@@ -27,7 +27,7 @@ public sealed class DashboardTests(TaskFlowApiFactory factory)
         Assert.Equal(0, dashboard.MyOpenCreatedTasks);
         Assert.Equal(0, dashboard.OverdueTasks);
         Assert.Equal(0, dashboard.DueSoonTasks);
-        Assert.Equal(0, dashboard.UnreadNotifications);
+        Assert.Equal(1, dashboard.UnreadNotifications); // Welcome notification
         Assert.Empty(dashboard.RecentTasks);
     }
 
@@ -76,7 +76,7 @@ public sealed class DashboardTests(TaskFlowApiFactory factory)
         Assert.Equal("Member", bobTeamSummary.MyRole);
         Assert.Equal(new StatusCounts(1, 0, 1, 0), bobs.MyAssignedTasks);
         Assert.Equal(0, bobs.MyOpenCreatedTasks);
-        Assert.Equal(2, bobs.UnreadNotifications); // TeamMemberAdded + TaskAssigned
+        Assert.Equal(3, bobs.UnreadNotifications); // Welcome + TeamMemberAdded + TaskAssigned
         var recent = Assert.Single(bobs.RecentTasks);
         Assert.Equal(teamId, recent.TeamId);
         Assert.Equal("InProgress", recent.Status);

@@ -17,6 +17,10 @@ export function formatNotificationMessage(
     return notification.message;
   }
 
+  if (notification.type === 'Welcome') {
+    return dict.notifWelcome;
+  }
+
   const msg = notification.message;
   const quoted = QUOTED_RE.exec(msg)?.[1];
 

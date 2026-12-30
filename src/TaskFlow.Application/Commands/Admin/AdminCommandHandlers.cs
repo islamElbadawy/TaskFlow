@@ -140,7 +140,9 @@ public class BroadcastAnnouncementCommandHandler : ICommandHandler<BroadcastAnno
                 relatedTaskId: null,
                 cancellationToken: cancellationToken,
                 relatedTeamId: null,
-                sendEmail: command.SendEmail);
+                sendEmail: command.SendEmail,
+                emailTitle: title,
+                emailBody: body);
         }
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);

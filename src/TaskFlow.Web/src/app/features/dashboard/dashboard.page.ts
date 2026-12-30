@@ -1,14 +1,16 @@
 import { httpResource } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { LucideKanban, LucideList, LucidePlus, LucideUsers } from '@lucide/angular';
 import { finalize } from 'rxjs';
 import { Dashboard, TaskPriority, TeamRole, TeamSummary } from '../../core/api/models';
 import { TeamsApi } from '../../core/api/teams.api';
+import { AuthStore } from '../../core/auth/auth.store';
 import { TranslationService } from '../../core/i18n/translation.service';
 import { TeamContextStore } from '../../core/teams/team-context.store';
 import { ToastService } from '../../core/toast/toast.service';
+import { WelcomeTourService } from '../../shared/tour/welcome-tour.service';
 import { StaggerDirective } from '../../shared/motion/stagger.directive';
 import { AppAvatar } from '../../shared/ui/avatar';
 import { AppButton } from '../../shared/ui/button';
@@ -55,7 +57,7 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
           <p class="text-slate mt-2">{{ todayLabel() }}</p>
         </div>
 
-        <app-button (click)="toggleCreateForm()">
+        <app-button data-tour="create-team" (click)="toggleCreateForm()">
           <svg lucidePlus class="size-[18px]" [strokeWidth]="2" aria-hidden="true"></svg>
           <span>{{ i18n.t('createTeam') }}</span>
         </app-button>
@@ -311,7 +313,7 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
             }
           </div>
 
-          <aside class="bg-panel border border-line rounded-2xl p-6 h-fit">
+          <aside data-tour="your-work" class="bg-panel border border-line rounded-2xl p-6 h-fit">
             <h2 class="text-lg font-bold">{{ i18n.t('yourWork') }}</h2>
             <dl class="mt-4 space-y-3 text-sm">
               <div class="flex items-center justify-between">
@@ -357,10 +359,14 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
 })
 export class DashboardPage {
   private readonly teamsApi = inject(TeamsApi);
+  private readonly auth = inject(AuthStore);
   private readonly teamContext = inject(TeamContextStore);
+  private readonly welcomeTour = inject(WelcomeTourService);
   private readonly toast = inject(ToastService);
   private readonly router = inject(Router);
   protected readonly i18n = inject(TranslationService);
+
+  private autoTourChecked = false;
 
   protected readonly dashboard = httpResource<Dashboard>(() => '/api/dashboard');
   protected readonly teamFilter = signal<TeamFilter>('all');
@@ -403,6 +409,17 @@ export class DashboardPage {
 
   constructor() {
     this.teamContext.loadMyTeams().subscribe();
+
+    effect(() => {
+      const data = this.dashboard.value();
+      const user = this.auth.user();
+      if (!data || !user || this.autoTourChecked) return;
+
+      this.autoTourChecked = true;
+      untracked(() => {
+        this.welcomeTour.maybeAutoStart(user, data.teams.length);
+      });
+    });
   }
 
   reload(): void {

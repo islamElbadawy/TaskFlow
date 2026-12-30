@@ -11,5 +11,6 @@ public enum NotificationType
     TeamRoleChanged = 7,
     SystemAnnouncement = 8,
     TeamSuspended = 9,
-    TeamReactivated = 10
+    TeamReactivated = 10,
+    Welcome = 11
 }

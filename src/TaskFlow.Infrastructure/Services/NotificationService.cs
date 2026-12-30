@@ -28,6 +28,7 @@ public class NotificationService : INotificationService
     private readonly IOutboxProcessor _outboxProcessor;
     private readonly OutboxSignal _outboxSignal;
     private readonly IOptions<OutboxSettings> _outboxSettings;
+    private readonly IOptions<AppSettings> _appSettings;
     private readonly ILogger<NotificationService> _logger;
     private readonly List<StagedEntry> _staged = new();
 
@@ -38,6 +39,7 @@ public class NotificationService : INotificationService
         IOutboxProcessor outboxProcessor,
         OutboxSignal outboxSignal,
         IOptions<OutboxSettings> outboxSettings,
+        IOptions<AppSettings> appSettings,
         ILogger<NotificationService> logger)
     {
         _unitOfWork = unitOfWork;
@@ -46,11 +48,13 @@ public class NotificationService : INotificationService
         _outboxProcessor = outboxProcessor;
         _outboxSignal = outboxSignal;
         _outboxSettings = outboxSettings;
+        _appSettings = appSettings;
         _logger = logger;
     }
 
     public async Task StageAsync(Guid userId, NotificationType type, string message, Guid? relatedTaskId,
-        CancellationToken cancellationToken = default, Guid? relatedTeamId = null, bool sendEmail = false)
+        CancellationToken cancellationToken = default, Guid? relatedTeamId = null, bool sendEmail = false,
+        string? emailTitle = null, string? emailBody = null)
     {
         var now = DateTime.UtcNow;
         var notification = new Notification
@@ -91,13 +95,21 @@ public class NotificationService : INotificationService
                     ? await _unitOfWork.TasksItems.GetByIdAsync(taskId, cancellationToken)
                     : null;
 
-                var emailMessage = NotificationEmails.Create(
-                    type,
-                    recipient.Email,
-                    $"{recipient.FirstName} {recipient.LastName}",
-                    message,
-                    task?.Title,
-                    task?.DueDate);
+                var recipientName = $"{recipient.FirstName} {recipient.LastName}".Trim();
+                var emailMessage = type == NotificationType.SystemAnnouncement && !string.IsNullOrWhiteSpace(emailTitle)
+                    ? NotificationEmails.CreateAnnouncement(
+                        recipient.Email,
+                        recipientName,
+                        emailTitle,
+                        emailBody ?? message,
+                        _appSettings.Value.NormalizedPublicUrl)
+                    : NotificationEmails.Create(
+                        type,
+                        recipient.Email,
+                        recipientName,
+                        message,
+                        task?.Title,
+                        task?.DueDate);
 
                 emailOutbox = new OutboxMessage
                 {

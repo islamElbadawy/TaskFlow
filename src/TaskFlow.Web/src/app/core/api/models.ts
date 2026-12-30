@@ -11,7 +11,8 @@ export type NotificationType =
   | 'TeamRoleChanged'
   | 'SystemAnnouncement'
   | 'TeamSuspended'
-  | 'TeamReactivated';
+  | 'TeamReactivated'
+  | 'Welcome';
 
 export const TASK_STATUSES: readonly TaskStatus[] = ['Todo', 'InProgress', 'Done'];
 export const TASK_PRIORITIES: readonly TaskPriority[] = ['Low', 'Medium', 'High'];
