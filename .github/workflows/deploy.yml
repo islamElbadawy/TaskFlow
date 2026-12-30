@@ -7,11 +7,92 @@ on:
 
 permissions:
   contents: read
+  packages: write
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
 
 jobs:
-  deploy:
-    name: Deploy Docker Stack to Server
+  build-api:
+    name: Build & Push API Image
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute image name
+        id: meta
+        run: |
+          REPO_LOWER="${GITHUB_REPOSITORY,,}"
+          echo "repo=ghcr.io/${REPO_LOWER}-api" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${REPO_LOWER}-api:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: src/TaskFlow.API/Dockerfile
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.repo }}:${{ github.sha }}
+            ${{ steps.meta.outputs.repo }}:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+
+  build-web:
+    name: Build & Push Web Image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute image name
+        id: meta
+        run: |
+          REPO_LOWER="${GITHUB_REPOSITORY,,}"
+          echo "repo=ghcr.io/${REPO_LOWER}-web" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${REPO_LOWER}-web:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./src/TaskFlow.Web
+          file: src/TaskFlow.Web/Dockerfile
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.repo }}:${{ github.sha }}
+            ${{ steps.meta.outputs.repo }}:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
+  deploy:
+    name: Pull & Restart Stack on Server
+    needs: [build-api, build-web]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Deploy over SSH
         env:
@@ -22,8 +103,11 @@ jobs:
           SSH_PORT: ${{ secrets.SSH_PORT || 22 }}
           DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '__DEFAULT__' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_ACTOR: ${{ github.actor }}
           GH_REPO: ${{ github.repository }}
           GH_REF: ${{ github.ref_name }}
+          API_IMAGE: ${{ needs.build-api.outputs.image }}
+          WEB_IMAGE: ${{ needs.build-web.outputs.image }}
         run: |
           set -e
           mkdir -p ~/.ssh
@@ -38,9 +122,12 @@ jobs:
             HOST_KEY_OPT="accept-new"
           fi
 
-          # Pass GH_TOKEN over encrypted SSH stdin (never as a CLI argument visible in remote `ps`).
+          # Pass GH_TOKEN and image refs over encrypted SSH stdin (never as CLI args visible in remote `ps`).
           {
             printf 'GH_TOKEN=%q\n' "$GH_TOKEN"
+            printf 'GH_ACTOR=%q\n' "$GH_ACTOR"
+            printf 'API_IMAGE=%q\n' "$API_IMAGE"
+            printf 'WEB_IMAGE=%q\n' "$WEB_IMAGE"
             cat << 'REMOTE_SCRIPT'
           DEPLOY_DIR="$1"
           GH_REPO="$2"
@@ -52,34 +139,46 @@ jobs:
           PLAIN_URL="https://github.com/${GH_REPO}.git"
           AUTH_URL="https://x-access-token:${GH_TOKEN}@github.com/${GH_REPO}.git"
 
-          echo "==> [1/4] User: $(whoami) | Target dir: $DEPLOY_DIR"
+          echo "==> [1/5] User: $(whoami) | Target dir: $DEPLOY_DIR"
           mkdir -p "$DEPLOY_DIR"
           cd "$DEPLOY_DIR"
 
           if [ ! -d .git ]; then
-            echo "==> [2/4] Initializing git repository in $DEPLOY_DIR..."
+            echo "==> [2/5] Initializing git repository in $DEPLOY_DIR..."
             git init -b "$GH_REF"
             git remote add origin "$PLAIN_URL"
           else
-            echo "==> [2/4] Updating existing repository in $DEPLOY_DIR..."
+            echo "==> [2/5] Updating existing repository in $DEPLOY_DIR..."
             git remote set-url origin "$PLAIN_URL"
           fi
 
           git fetch "$AUTH_URL" "$GH_REF"
           git checkout -B "$GH_REF" FETCH_HEAD
 
-          echo "==> [3/4] Checking .env in $DEPLOY_DIR..."
+          echo "==> [3/5] Checking .env in $DEPLOY_DIR..."
           if [ ! -f .env ]; then
             echo "ERROR: .env not found in $DEPLOY_DIR. Copy .env.example to .env and set POSTGRES_PASSWORD and JWT_SECRET."
             exit 1
           fi
 
-          echo "==> [4/4] Building and starting Docker Compose stack..."
-          docker compose up -d --build --remove-orphans
-          docker compose ps
+          echo "==> [4/5] Logging in to GHCR and pulling images..."
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
+
+          API_IMAGE="$API_IMAGE" WEB_IMAGE="$WEB_IMAGE" \
+            docker compose -f docker-compose.yml -f docker-compose.prod.yml pull api web
+
+          echo "==> [5/5] Starting Docker Compose stack (no build on server)..."
+          API_IMAGE="$API_IMAGE" WEB_IMAGE="$WEB_IMAGE" \
+            docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build --remove-orphans
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
+          docker image prune -f || true
           REMOTE_SCRIPT
           } | ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" \
             -o "StrictHostKeyChecking=${HOST_KEY_OPT}" \
             -o BatchMode=yes \
+            -o ServerAliveInterval=30 \
+            -o ServerAliveCountMax=6 \
+            -o ConnectTimeout=30 \
             "${SSH_USER}@${SSH_HOST}" \
             bash -se -- "$DEPLOY_PATH" "$GH_REPO" "$GH_REF"

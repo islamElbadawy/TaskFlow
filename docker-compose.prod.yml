@@ -1,0 +1,9 @@
+# Production overlay: pull prebuilt images from GHCR instead of building on the server.
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml pull api web
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build --remove-orphans
+services:
+  api:
+    image: ${API_IMAGE:-ghcr.io/islamelbadawy/taskflow-api:latest}
+  web:
+    image: ${WEB_IMAGE:-ghcr.io/islamelbadawy/taskflow-web:latest}
