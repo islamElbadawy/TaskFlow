@@ -56,6 +56,8 @@ services:
       GoogleAuth__ClientId: ${GOOGLE_CLIENT_ID:-}
       # Optional: promotes this existing user to Super Admin on startup.
       SUPER_ADMIN_EMAIL: ${SUPER_ADMIN_EMAIL:-}
+      # Optional: set to true only for deployments that need EF migrations applied on startup (always on in Development).
+      AUTO_MIGRATE: ${AUTO_MIGRATE:-false}
       # Public base URL used for links in emails (e.g. password reset).
       App__PublicUrl: ${APP_PUBLIC_URL:-http://localhost:4200}
       Smtp__Enabled: ${SMTP_ENABLED:-true}

@@ -150,9 +150,8 @@ app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 app.MapControllers();
 app.MapHub<NotificationHub>("/hubs/notifications");
 
-// Development database setup. Migrations are applied and the seed data inserted on every Development start
-// (the seeder only adds records that are missing). Other environments apply migrations explicitly
-// (dotnet ef database update / a migration bundle) and are never seeded.
+// Database setup. Development always applies migrations and inserts missing seed data on startup.
+// Non-Development environments only run MigrateAsync() when AUTO_MIGRATE=true (default false) and are never seeded.
 // Opt-in reset, Development only: drops the database, re-applies migrations and reseeds, e.g.
 //   dotnet run -- --Seed:ResetDatabase=true
 using (var scope = app.Services.CreateScope())
@@ -162,7 +161,12 @@ using (var scope = app.Services.CreateScope())
     if (app.Environment.IsDevelopment() && app.Configuration.GetValue<bool>("Seed:ResetDatabase"))
         await db.Database.EnsureDeletedAsync();
 
-    await db.Database.MigrateAsync();
+    var shouldAutoMigrate = app.Environment.IsDevelopment()
+        || string.Equals(app.Configuration["AUTO_MIGRATE"]?.Trim(), "true", StringComparison.OrdinalIgnoreCase);
+    if (shouldAutoMigrate)
+    {
+        await db.Database.MigrateAsync();
+    }
 
     if (app.Environment.IsDevelopment())
     {
