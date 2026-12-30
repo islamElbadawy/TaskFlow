@@ -1,16 +1,21 @@
 export type TaskStatus = 'Todo' | 'InProgress' | 'Done';
 export type TaskPriority = 'Low' | 'Medium' | 'High';
-export type UserRole = 'User' | 'Manager' | 'Admin';
+export type TeamRole = 'Member' | 'Manager' | 'Admin';
 export type NotificationType =
   | 'TaskAssigned'
   | 'TaskUpdated'
   | 'TaskCompleted'
   | 'CommentAdded'
-  | 'DeadlineApproaching';
+  | 'DeadlineApproaching'
+  | 'TeamMemberAdded'
+  | 'TeamRoleChanged'
+  | 'SystemAnnouncement'
+  | 'TeamSuspended'
+  | 'TeamReactivated';
 
 export const TASK_STATUSES: readonly TaskStatus[] = ['Todo', 'InProgress', 'Done'];
 export const TASK_PRIORITIES: readonly TaskPriority[] = ['Low', 'Medium', 'High'];
-export const USER_ROLES: readonly UserRole[] = ['User', 'Manager', 'Admin'];
+export const TEAM_ROLES: readonly TeamRole[] = ['Member', 'Manager', 'Admin'];
 
 export interface ApiResult<T> {
   isSuccess: true;
@@ -42,9 +47,48 @@ export interface User {
   lastName: string;
   fullName: string;
   email: string;
-  role: UserRole;
   isActive: boolean;
   createdAt: string;
+  hasPassword: boolean;
+  isSuperAdmin: boolean;
+}
+
+export type AnnouncementAudience = 'AllActiveUsers' | 'TeamAdminsOnly';
+
+export interface AdminTeam {
+  id: string;
+  name: string;
+  isSuspended: boolean;
+  suspensionReason: string | null;
+  suspendedAt: string | null;
+  memberCount: number;
+  taskCount: number;
+  createdAt: string;
+}
+
+export interface SystemAnnouncement {
+  id: string;
+  title: string;
+  message: string;
+  targetAudience: AnnouncementAudience;
+  sendEmail: boolean;
+  recipientCount: number;
+  createdByName: string | null;
+  createdAt: string;
+}
+
+export interface BroadcastAnnouncementRequest {
+  title: string;
+  message: string;
+  targetAudience: AnnouncementAudience;
+  sendEmail: boolean;
+}
+
+export interface AuthProviders {
+  google: {
+    enabled: boolean;
+    clientId: string | null;
+  };
 }
 
 export interface LoginResponse {
@@ -53,8 +97,63 @@ export interface LoginResponse {
   expiresAt: string;
 }
 
+export interface StatusCounts {
+  total: number;
+  todo: number;
+  inProgress: number;
+  done: number;
+}
+
+export interface TeamSummary {
+  id: string;
+  name: string;
+  description: string;
+  myRole: TeamRole;
+  memberCount: number;
+  tasks: StatusCounts;
+  overdueTasks: number;
+  createdAt: string;
+  isSuspended: boolean;
+  suspensionReason: string | null;
+}
+
+export interface TeamDetail {
+  id: string;
+  name: string;
+  description: string;
+  createdByUserId: string | null;
+  createdByName: string | null;
+  myRole: TeamRole;
+  memberCount: number;
+  createdAt: string;
+  updatedAt: string | null;
+}
+
+export interface TeamMember {
+  userId: string;
+  firstName: string;
+  lastName: string;
+  fullName: string;
+  email: string;
+  role: TeamRole;
+  isActive: boolean;
+  joinedAt: string;
+}
+
+export interface TeamDashboard {
+  team: TeamDetail;
+  tasks: StatusCounts;
+  overdueTasks: number;
+  dueSoonTasks: number;
+  myAssignedTasks: StatusCounts;
+  myOpenCreatedTasks: number;
+  recentTasks: TaskListItem[];
+}
+
 export interface Task {
   id: string;
+  teamId: string;
+  teamName: string;
   title: string;
   description: string;
   status: TaskStatus;
@@ -72,6 +171,8 @@ export interface Task {
 
 export interface TaskListItem {
   id: string;
+  teamId: string;
+  teamName: string;
   title: string;
   status: TaskStatus;
   priority: TaskPriority;
@@ -103,29 +204,18 @@ export interface Notification {
   type: NotificationType;
   isRead: boolean;
   relatedTaskId: string | null;
+  relatedTeamId: string | null;
   createdAt: string;
 }
 
-export interface StatusCounts {
-  total: number;
-  todo: number;
-  inProgress: number;
-  done: number;
-}
-
 export interface Dashboard {
-  tasks: StatusCounts;
-  overdueTasks: number;
-  dueSoonTasks: number;
+  teams: TeamSummary[];
   myAssignedTasks: StatusCounts;
   myOpenCreatedTasks: number;
+  overdueTasks: number;
+  dueSoonTasks: number;
   unreadNotifications: number;
   recentTasks: TaskListItem[];
-}
-
-export interface RemindersResult {
-  remindersCreated: number;
-  taskIds: string[];
 }
 
 export interface RegisterRequest {
@@ -149,6 +239,21 @@ export interface UpdateUserRequest {
   firstName: string;
   lastName: string;
   email: string;
+}
+
+export interface CreateTeamRequest {
+  name: string;
+  description: string;
+}
+
+export interface UpdateTeamRequest {
+  name: string;
+  description: string;
+}
+
+export interface AddTeamMemberRequest {
+  email: string;
+  role: TeamRole;
 }
 
 export interface CreateTaskRequest {

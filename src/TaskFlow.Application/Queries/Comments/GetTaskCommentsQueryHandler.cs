@@ -24,20 +24,31 @@ public class GetTaskCommentsQueryHandler : IQueryHandler<GetTaskCommentsQuery, R
     public async Task<Result<PaginatedList<CommentDto>>> HandleAsync(GetTaskCommentsQuery query,
         CancellationToken cancellationToken = default)
     {
-        if (!_currentUserService.TryGetActor(out var actorId, out var actorRole))
+        if (!_currentUserService.TryGetUserId(out var actorId))
             return Result<PaginatedList<CommentDto>>.Unauthorized(CurrentUserExtensions.NoActorMessage);
 
-        var isAdmin = actorRole == UserRole.Admin;
         var taskId = query.TaskId;
-        if (!await _unitOfWork.TasksItems.AnyAsync(t => t.Id == taskId, cancellationToken))
+        var task = (await _unitOfWork.TasksItems.ListAsync(
+            t => t.Id == taskId,
+            t => new { t.TeamId, t.CreatedByUserId, t.AssignedToUserId },
+            cancellationToken)).SingleOrDefault();
+        if (task is null)
             return Result<PaginatedList<CommentDto>>.NotFound("Task not found");
 
-        Expression<Func<Comment, bool>> filter = c =>
-            c.TaskId == taskId && (isAdmin || c.Task.CreatedByUserId == actorId || c.Task.AssignedToUserId == actorId);
+        var access = await _unitOfWork.GetTeamAccessAsync(task.TeamId, actorId, cancellationToken);
+        if (access is null)
+            return Result<PaginatedList<CommentDto>>.Forbidden(TeamAccessExtensions.NotTeamMemberMessage);
+        if (access.Value.IsSuspended)
+            return Result<PaginatedList<CommentDto>>.Forbidden(TeamAccessExtensions.SuspendedMessage(access.Value.SuspensionReason));
+
+        if (access.Value.Role is not (TeamRole.Admin or TeamRole.Manager) &&
+            task.CreatedByUserId != actorId && task.AssignedToUserId != actorId)
+            return Result<PaginatedList<CommentDto>>.Forbidden("You do not have access to this task's comments.");
+
+        Expression<Func<Comment, bool>> filter = c => c.TaskId == taskId;
 
         var totalCount = await _unitOfWork.Comments.CountAsync(filter, cancellationToken);
 
-        // Oldest first, so the thread reads top to bottom.
         var items = await _unitOfWork.Comments.ListAsync(
             filter,
             orderBy: c => c.CreatedAt,

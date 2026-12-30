@@ -21,15 +21,21 @@ public class GetTaskByIdQueryHandler : IQueryHandler<GetTaskByIdQuery, Result<Ta
     public async Task<Result<TaskDto>> HandleAsync(GetTaskByIdQuery query,
         CancellationToken cancellationToken = default)
     {
-        if (!_currentUserService.TryGetActor(out var actorId, out var actorRole))
+        if (!_currentUserService.TryGetUserId(out var actorId))
             return Result<TaskDto>.Unauthorized(CurrentUserExtensions.NoActorMessage);
 
-        // One projected query: the task, its creator/assignee names and the comment count.
         var task = await _unitOfWork.TasksItems.GetDtoAsync(query.TaskId, cancellationToken);
         if (task is null)
             return Result<TaskDto>.NotFound("Task not found");
 
-        if (actorRole != UserRole.Admin && task.CreatedById != actorId && task.AssignedToId != actorId)
+        var access = await _unitOfWork.GetTeamAccessAsync(task.TeamId, actorId, cancellationToken);
+        if (access is null)
+            return Result<TaskDto>.Forbidden(TeamAccessExtensions.NotTeamMemberMessage);
+        if (access.Value.IsSuspended)
+            return Result<TaskDto>.Forbidden(TeamAccessExtensions.SuspendedMessage(access.Value.SuspensionReason));
+
+        if (access.Value.Role is not (TeamRole.Admin or TeamRole.Manager) &&
+            task.CreatedById != actorId && task.AssignedToId != actorId)
             return Result<TaskDto>.Forbidden("You do not have access to this task.");
 
         return Result<TaskDto>.Success(task);

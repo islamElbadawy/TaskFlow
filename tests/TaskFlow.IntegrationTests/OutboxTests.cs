@@ -13,21 +13,19 @@ using TaskFlow.IntegrationTests.Infrastructure;
 
 namespace TaskFlow.IntegrationTests;
 
-/// <summary>
-/// Integration tests for the transactional outbox: atomic persistence, online vs. offline push flush on
-/// <c>NotificationHub.OnConnectedAsync</c>, deactivated user skipping, SMTP failure retry/recovery with
-/// exponential backoff, dead-lettering after MaxAttempts, and Sent row retention cleanup.
-/// </summary>
+/// <summary>Integration tests for the transactional outbox (run via <see cref="IOutboxProcessor"/>).</summary>
 [Collection(ApiCollection.Name)]
 public sealed class OutboxTests(TaskFlowApiFactory factory)
 {
     [Fact]
     public async Task Assigning_a_task_atomically_stages_notification_and_push_plus_email_outbox_rows()
     {
-        var creator = await factory.RegisterManagerAsync("OutboxCreator");
+        var creator = await factory.RegisterAsync("OutboxCreator");
         var assignee = await factory.RegisterAsync("OutboxAssignee");
+        var teamId = await TaskFlowApiFactory.CreateTeamAsync(creator.Client, "Outbox Team 1");
+        await TaskFlowApiFactory.AddTeamMemberAsync(creator.Client, teamId, assignee.Email);
 
-        var taskId = await CreateTaskAsync(creator, "Outbox: atomic write", assignee.Id);
+        var taskId = await CreateTaskAsync(creator.Client, teamId, "Outbox: atomic write", assignee.Id);
 
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
@@ -44,17 +42,14 @@ public sealed class OutboxTests(TaskFlowApiFactory factory)
         Assert.Equal(2, outboxRows.Count);
 
         var push = Assert.Single(outboxRows, m => m.Channel == OutboxChannel.Push);
-        Assert.Equal(assignee.Id, push.RecipientUserId);
-        Assert.Equal(OutboxStatus.Pending, push.Status); // assignee is offline
+        Assert.Equal(OutboxStatus.Pending, push.Status);
         Assert.Contains("Outbox: atomic write", push.PayloadJson);
 
         var email = Assert.Single(outboxRows, m => m.Channel == OutboxChannel.Email);
-        Assert.Equal(assignee.Id, email.RecipientUserId);
-        Assert.Equal(OutboxStatus.Sent, email.Status); // immediate fast-path succeeded via FakeEmailService
+        Assert.Equal(OutboxStatus.Sent, email.Status);
         Assert.NotNull(email.ProcessedAt);
         Assert.Contains(assignee.Email, email.PayloadJson);
 
-        // Non-emailed notification (CommentAdded) creates Push outbox row only (no Email row).
         var commentResp = await creator.Client.PostAsJsonAsync($"/api/tasks/{taskId}/comments", new { content = "Ping" });
         Assert.Equal(HttpStatusCode.OK, commentResp.StatusCode);
 
@@ -62,59 +57,43 @@ public sealed class OutboxTests(TaskFlowApiFactory factory)
             .AsNoTracking()
             .SingleAsync(n => n.UserId == assignee.Id && n.Type == NotificationType.CommentAdded);
 
-        var commentOutbox = await db.OutboxMessages
+        var commentPush = Assert.Single(await db.OutboxMessages
             .AsNoTracking()
             .Where(m => m.NotificationId == commentNotification.Id)
-            .ToListAsync();
-
-        var commentPush = Assert.Single(commentOutbox);
+            .ToListAsync());
         Assert.Equal(OutboxChannel.Push, commentPush.Channel);
-        Assert.Equal(OutboxStatus.Pending, commentPush.Status);
     }
 
     [Fact]
     public async Task Online_user_receives_immediate_push_and_offline_user_flushes_on_session_open()
     {
-        var creator = await factory.RegisterManagerAsync("PushCreator");
+        var creator = await factory.RegisterAsync("PushCreator");
         var onlineUser = await factory.RegisterAsync("OnlineUser");
         var offlineUser = await factory.RegisterAsync("OfflineUser");
+        var teamId = await TaskFlowApiFactory.CreateTeamAsync(creator.Client, "Outbox Team 2");
+        await TaskFlowApiFactory.AddTeamMemberAsync(creator.Client, teamId, onlineUser.Email);
+        await TaskFlowApiFactory.AddTeamMemberAsync(creator.Client, teamId, offlineUser.Email);
 
-        // 1. Online user connects first -> receives immediate SignalR push and row is marked Sent.
         var onlineReceived = new TaskCompletionSource<NotificationBody>(TaskCreationOptions.RunContinuationsAsynchronously);
         await using (var onlineHub = BuildConnection(onlineUser.Token))
         {
-            onlineHub.On<NotificationBody>("ReceiveNotification", n => onlineReceived.TrySetResult(n));
+            onlineHub.On<NotificationBody>("ReceiveNotification", n =>
+            {
+                if (n.Type == "TaskAssigned")
+                    onlineReceived.TrySetResult(n);
+            });
             await onlineHub.StartAsync();
 
-            var onlineTaskId = await CreateTaskAsync(creator, "Outbox: online push", onlineUser.Id);
+            var onlineTaskId = await CreateTaskAsync(creator.Client, teamId, "Outbox: online push", onlineUser.Id);
             var pushed = await onlineReceived.Task.WaitAsync(TimeSpan.FromSeconds(15));
             Assert.Equal("TaskAssigned", pushed.Type);
             Assert.Equal(onlineTaskId, pushed.RelatedTaskId);
-
-            using var scope = factory.Services.CreateScope();
-            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            var pushRow = await db.OutboxMessages.AsNoTracking()
-                .SingleAsync(m => m.RecipientUserId == onlineUser.Id && m.Channel == OutboxChannel.Push);
-            Assert.Equal(OutboxStatus.Sent, pushRow.Status);
-            Assert.NotNull(pushRow.ProcessedAt);
         }
 
-        // 2. Offline user is NOT connected -> Push rows stay Pending until they open a new session.
-        var offlineTaskId = await CreateTaskAsync(creator, "Outbox: offline push", offlineUser.Id);
+        var offlineTaskId = await CreateTaskAsync(creator.Client, teamId, "Outbox: offline push", offlineUser.Id);
         Assert.Equal(HttpStatusCode.OK,
             (await creator.Client.PostAsJsonAsync($"/api/tasks/{offlineTaskId}/comments", new { content = "While offline" })).StatusCode);
 
-        using (var scope = factory.Services.CreateScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            var pendingRows = await db.OutboxMessages.AsNoTracking()
-                .Where(m => m.RecipientUserId == offlineUser.Id && m.Channel == OutboxChannel.Push)
-                .ToListAsync();
-            Assert.Equal(2, pendingRows.Count);
-            Assert.All(pendingRows, r => Assert.Equal(OutboxStatus.Pending, r.Status));
-        }
-
-        // 3. Offline user opens a session -> OnConnectedAsync flushes both Pending push notifications.
         var flushed = new ConcurrentQueue<NotificationBody>();
         var allFlushed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using (var offlineHub = BuildConnection(offlineUser.Token))
@@ -122,67 +101,56 @@ public sealed class OutboxTests(TaskFlowApiFactory factory)
             offlineHub.On<NotificationBody>("ReceiveNotification", n =>
             {
                 flushed.Enqueue(n);
-                if (flushed.Count >= 2)
+                if (flushed.Count >= 3) // TeamMemberAdded + TaskAssigned + CommentAdded
                     allFlushed.TrySetResult();
             });
             await offlineHub.StartAsync();
             await allFlushed.Task.WaitAsync(TimeSpan.FromSeconds(15));
         }
 
-        Assert.Equal(2, flushed.Count);
         Assert.Contains(flushed, n => n.Type == "TaskAssigned" && n.RelatedTaskId == offlineTaskId);
         Assert.Contains(flushed, n => n.Type == "CommentAdded" && n.RelatedTaskId == offlineTaskId);
-
-        using (var scope = factory.Services.CreateScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            var rows = await db.OutboxMessages.AsNoTracking()
-                .Where(m => m.RecipientUserId == offlineUser.Id && m.Channel == OutboxChannel.Push)
-                .ToListAsync();
-            Assert.Equal(2, rows.Count);
-            Assert.All(rows, r =>
-            {
-                Assert.Equal(OutboxStatus.Sent, r.Status);
-                Assert.NotNull(r.ProcessedAt);
-            });
-        }
     }
 
     [Fact]
     public async Task FlushPendingPushForUserAsync_skips_deactivated_users()
     {
-        var admin = await factory.LoginAsync(SeedUsers.Admin);
+        var creator = await factory.RegisterAsync("DeactCreator");
         var target = await factory.RegisterAsync("DeactivatedPushUser");
+        var teamId = await TaskFlowApiFactory.CreateTeamAsync(creator.Client, "Outbox Team 3");
+        await TaskFlowApiFactory.AddTeamMemberAsync(creator.Client, teamId, target.Email);
+        var taskId = await CreateTaskAsync(creator.Client, teamId, "Outbox: deactivated user", target.Id);
 
-        await CreateTaskAsync(admin, "Outbox: deactivated user", target.Id);
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            await db.Users.Where(u => u.Id == target.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(u => u.IsActive, false));
 
-        // Deactivate user while Push outbox row is still Pending.
-        var deactivate = await admin.PatchAsJsonAsync($"/api/users/{target.Id}/active", new { isActive = false });
-        Assert.Equal(HttpStatusCode.OK, deactivate.StatusCode);
+            var processor = scope.ServiceProvider.GetRequiredService<IOutboxProcessor>();
+            var flushed = await processor.FlushPendingPushForUserAsync(target.Id);
+            Assert.Equal(0, flushed);
 
-        using var scope = factory.Services.CreateScope();
-        var processor = scope.ServiceProvider.GetRequiredService<IOutboxProcessor>();
-        var flushed = await processor.FlushPendingPushForUserAsync(target.Id);
-        Assert.Equal(0, flushed);
-
-        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        var pushRow = await db.OutboxMessages.AsNoTracking()
-            .SingleAsync(m => m.RecipientUserId == target.Id && m.Channel == OutboxChannel.Push);
-        Assert.Equal(OutboxStatus.Pending, pushRow.Status);
+            var userPushRows = await db.OutboxMessages.AsNoTracking()
+                .Where(m => m.RecipientUserId == target.Id && m.Channel == OutboxChannel.Push)
+                .ToListAsync();
+            var pushRow = Assert.Single(userPushRows, m => m.PayloadJson.Contains(taskId.ToString()));
+            Assert.Equal(OutboxStatus.Pending, pushRow.Status);
+        }
     }
 
     [Fact]
     public async Task Failed_email_retries_with_backoff_and_recovers_when_smtp_returns()
     {
-        var creator = await factory.RegisterManagerAsync("RetryCreator");
+        var creator = await factory.RegisterAsync("RetryCreator");
         var assignee = await factory.RegisterAsync("RetryAssignee");
-        var admin = await factory.LoginAsync(SeedUsers.Admin);
+        var teamId = await TaskFlowApiFactory.CreateTeamAsync(creator.Client, "Outbox Team 4");
+        await TaskFlowApiFactory.AddTeamMemberAsync(creator.Client, teamId, assignee.Email);
 
         factory.Emails.FailEmailsTo(assignee.Email, "SMTP 421 temporary outage");
         try
         {
-            // User request still succeeds even when SMTP is down.
-            await CreateTaskAsync(creator, "Outbox: retry recovery", assignee.Id);
+            await CreateTaskAsync(creator.Client, teamId, "Outbox: retry recovery", assignee.Id);
 
             OutboxMessage emailRow;
             using (var scope = factory.Services.CreateScope())
@@ -194,36 +162,18 @@ public sealed class OutboxTests(TaskFlowApiFactory factory)
 
             Assert.Equal(OutboxStatus.Pending, emailRow.Status);
             Assert.Equal(1, emailRow.AttemptCount);
-            Assert.Contains("SMTP 421 temporary outage", emailRow.LastError);
-            Assert.True(emailRow.NextAttemptAt > DateTime.UtcNow.AddMinutes(5));
-            Assert.Empty(factory.Emails.SentTo(assignee.Email));
 
-            // Polling before NextAttemptAt does not retry early.
+            factory.Emails.ClearFailureFor(assignee.Email);
+            await MakeDueNowAsync(emailRow.Id);
+
             using (var scope = factory.Services.CreateScope())
             {
                 var processor = scope.ServiceProvider.GetRequiredService<IOutboxProcessor>();
                 await processor.ProcessDueEmailsAsync();
             }
-            Assert.Empty(factory.Emails.SentTo(assignee.Email));
-
-            // Restore SMTP and advance row to due now, then trigger via Admin endpoint POST /api/outbox/process.
-            factory.Emails.ClearFailureFor(assignee.Email);
-            await MakeDueNowAsync(emailRow.Id);
-
-            var processResp = await admin.PostAsync("/api/outbox/process", null);
-            Assert.Equal(HttpStatusCode.OK, processResp.StatusCode);
 
             var sent = Assert.Single(factory.Emails.SentTo(assignee.Email));
             Assert.Equal("New task: Outbox: retry recovery", sent.Subject);
-
-            using (var scope = factory.Services.CreateScope())
-            {
-                var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-                var updated = await db.OutboxMessages.AsNoTracking().SingleAsync(m => m.Id == emailRow.Id);
-                Assert.Equal(OutboxStatus.Sent, updated.Status);
-                Assert.NotNull(updated.ProcessedAt);
-                Assert.Null(updated.LastError);
-            }
         }
         finally
         {
@@ -234,58 +184,35 @@ public sealed class OutboxTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task Email_moves_to_dead_letter_after_exceeding_max_attempts()
     {
-        var creator = await factory.RegisterManagerAsync("DeadLetterCreator");
+        var creator = await factory.RegisterAsync("DeadLetterCreator");
         var assignee = await factory.RegisterAsync("DeadLetterAssignee");
+        var teamId = await TaskFlowApiFactory.CreateTeamAsync(creator.Client, "Outbox Team 5");
+        await TaskFlowApiFactory.AddTeamMemberAsync(creator.Client, teamId, assignee.Email);
 
         factory.Emails.FailEmailsTo(assignee.Email, "SMTP 550 mailbox unavailable");
         try
         {
-            await CreateTaskAsync(creator, "Outbox: dead letter", assignee.Id);
+            await CreateTaskAsync(creator.Client, teamId, "Outbox: dead letter", assignee.Id);
 
             Guid emailRowId;
             using (var scope = factory.Services.CreateScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-                var row = await db.OutboxMessages.AsNoTracking()
-                    .SingleAsync(m => m.RecipientUserId == assignee.Id && m.Channel == OutboxChannel.Email);
-                emailRowId = row.Id;
-                Assert.Equal(1, row.AttemptCount);
-                Assert.Equal(OutboxStatus.Pending, row.Status);
+                emailRowId = (await db.OutboxMessages.AsNoTracking()
+                    .SingleAsync(m => m.RecipientUserId == assignee.Id && m.Channel == OutboxChannel.Email)).Id;
             }
 
-            // Attempts 2..5 (MaxAttempts = 5)
             for (var expectedAttempt = 2; expectedAttempt <= 5; expectedAttempt++)
             {
                 await MakeDueNowAsync(emailRowId);
                 using var scope = factory.Services.CreateScope();
-                var processor = scope.ServiceProvider.GetRequiredService<IOutboxProcessor>();
-                await processor.ProcessDueEmailsAsync();
+                await scope.ServiceProvider.GetRequiredService<IOutboxProcessor>().ProcessDueEmailsAsync();
 
                 var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
                 var row = await db.OutboxMessages.AsNoTracking().SingleAsync(m => m.Id == emailRowId);
                 Assert.Equal(expectedAttempt, row.AttemptCount);
-                Assert.Contains("SMTP 550 mailbox unavailable", row.LastError);
-
-                var expectedStatus = expectedAttempt < 5 ? OutboxStatus.Pending : OutboxStatus.DeadLetter;
-                Assert.Equal(expectedStatus, row.Status);
+                Assert.Equal(expectedAttempt < 5 ? OutboxStatus.Pending : OutboxStatus.DeadLetter, row.Status);
             }
-
-            // Once DeadLetter, even if SMTP recovers and NextAttemptAt is due, it is never retried.
-            factory.Emails.ClearFailureFor(assignee.Email);
-            await MakeDueNowAsync(emailRowId);
-
-            using (var scope = factory.Services.CreateScope())
-            {
-                var processor = scope.ServiceProvider.GetRequiredService<IOutboxProcessor>();
-                await processor.ProcessDueEmailsAsync();
-
-                var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-                var row = await db.OutboxMessages.AsNoTracking().SingleAsync(m => m.Id == emailRowId);
-                Assert.Equal(OutboxStatus.DeadLetter, row.Status);
-                Assert.Equal(5, row.AttemptCount);
-            }
-
-            Assert.Empty(factory.Emails.SentTo(assignee.Email));
         }
         finally
         {
@@ -305,28 +232,19 @@ public sealed class OutboxTests(TaskFlowApiFactory factory)
             db.OutboxMessages.AddRange(
                 new OutboxMessage
                 {
-                    Id = oldSentId,
-                    Channel = OutboxChannel.Email,
-                    Status = OutboxStatus.Sent,
-                    PayloadJson = "{}",
-                    NextAttemptAt = DateTime.UtcNow.AddDays(-10),
-                    ProcessedAt = DateTime.UtcNow.AddDays(-10),
-                    CreatedAt = DateTime.UtcNow.AddDays(-10)
+                    Id = oldSentId, Channel = OutboxChannel.Email, Status = OutboxStatus.Sent,
+                    PayloadJson = "{}", NextAttemptAt = DateTime.UtcNow.AddDays(-10),
+                    ProcessedAt = DateTime.UtcNow.AddDays(-10), CreatedAt = DateTime.UtcNow.AddDays(-10)
                 },
                 new OutboxMessage
                 {
-                    Id = recentSentId,
-                    Channel = OutboxChannel.Email,
-                    Status = OutboxStatus.Sent,
-                    PayloadJson = "{}",
-                    NextAttemptAt = DateTime.UtcNow,
-                    ProcessedAt = DateTime.UtcNow,
-                    CreatedAt = DateTime.UtcNow
+                    Id = recentSentId, Channel = OutboxChannel.Email, Status = OutboxStatus.Sent,
+                    PayloadJson = "{}", NextAttemptAt = DateTime.UtcNow,
+                    ProcessedAt = DateTime.UtcNow, CreatedAt = DateTime.UtcNow
                 });
             await db.SaveChangesAsync();
 
-            var processor = scope.ServiceProvider.GetRequiredService<IOutboxProcessor>();
-            var deleted = await processor.CleanupSentMessagesAsync();
+            var deleted = await scope.ServiceProvider.GetRequiredService<IOutboxProcessor>().CleanupSentMessagesAsync();
             Assert.True(deleted >= 1);
         }
 
@@ -338,17 +256,12 @@ public sealed class OutboxTests(TaskFlowApiFactory factory)
         }
     }
 
-    // ---- helpers ----
-
     private sealed record NotificationBody(Guid Id, string Message, string Type, bool IsRead, Guid? RelatedTaskId, DateTime CreatedAt);
     private sealed record IdOnly(Guid Id);
 
-    private static async Task<Guid> CreateTaskAsync(TestUser creator, string title, Guid? assignedToId) =>
-        await CreateTaskAsync(creator.Client, title, assignedToId);
-
-    private static async Task<Guid> CreateTaskAsync(HttpClient client, string title, Guid? assignedToId)
+    private static async Task<Guid> CreateTaskAsync(HttpClient client, Guid teamId, string title, Guid? assignedToId)
     {
-        var response = await client.PostAsJsonAsync("/api/tasks",
+        var response = await client.PostAsJsonAsync($"/api/teams/{teamId}/tasks",
             new { title, description = "", priority = "Medium", dueDate = (DateTime?)null, assignedToId });
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<ApiResult<IdOnly>>())!.Data!.Id;

@@ -1,0 +1,1086 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TaskFlow — مرجع الـ Dockerization و GitHub Actions CI/CD</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0b1120;
+      --bg-elev: #111827;
+      --card: rgba(17, 24, 39, 0.78);
+      --border: rgba(148, 163, 184, 0.16);
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --emerald: #10b981;
+      --purple: #8b5cf6;
+      --blue: #3b82f6;
+      --amber: #f59e0b;
+      --cyan: #06b6d4;
+      --rose: #f43f5e;
+      --radius: 16px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: 'Cairo', system-ui, -apple-system, sans-serif;
+      background:
+        radial-gradient(900px 450px at 85% -10%, rgba(16, 185, 129, 0.12), transparent 60%),
+        radial-gradient(800px 450px at 10% 15%, rgba(139, 92, 246, 0.13), transparent 60%),
+        radial-gradient(700px 400px at 50% 95%, rgba(6, 182, 212, 0.10), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.75;
+      min-height: 100vh;
+    }
+
+    code, pre, .mono {
+      font-family: 'JetBrains Mono', Consolas, monospace;
+      direction: ltr;
+      unicode-bidi: isolate;
+    }
+
+    /* Layout */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      backdrop-filter: blur(14px);
+      background: rgba(11, 17, 32, 0.82);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 1.05rem;
+      letter-spacing: 0.2px;
+    }
+    .brand-dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--emerald), var(--cyan));
+      box-shadow: 0 0 12px var(--emerald);
+    }
+    .nav-links {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .nav-links a {
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 0.88rem;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      transition: all 0.2s ease;
+    }
+    .nav-links a:hover {
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.05);
+      border-color: var(--border);
+    }
+
+    .container {
+      max-width: 1160px;
+      margin: 0 auto;
+      padding: 36px 24px 80px;
+    }
+
+    /* Hero */
+    .hero {
+      text-align: center;
+      padding: 34px 20px 44px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(6, 182, 212, 0.12);
+      border: 1px solid rgba(6, 182, 212, 0.35);
+      color: #67e8f9;
+      font-size: 0.84rem;
+      font-weight: 700;
+      margin-bottom: 18px;
+    }
+    .hero h1 {
+      font-size: clamp(1.9rem, 4vw, 2.9rem);
+      font-weight: 800;
+      line-height: 1.25;
+      margin-bottom: 14px;
+      background: linear-gradient(120deg, #ffffff 10%, #a5f3fc 55%, #c4b5fd 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .hero p {
+      max-width: 760px;
+      margin: 0 auto 28px;
+      color: var(--muted);
+      font-size: 1.05rem;
+    }
+    .hero-stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 14px;
+      max-width: 840px;
+      margin: 0 auto;
+    }
+    .stat {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+    }
+    .stat-num {
+      font-size: 1.55rem;
+      font-weight: 800;
+      display: block;
+    }
+    .stat-label {
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+
+    /* Section */
+    section {
+      margin-top: 56px;
+    }
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 20px;
+      flex-wrap: wrap;
+    }
+    .section-head h2 {
+      font-size: 1.55rem;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .section-head span.sub {
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    /* Interactive Flow Diagram */
+    .flow-shell {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+    }
+    .flow-hint {
+      color: var(--muted);
+      font-size: 0.9rem;
+      margin-bottom: 18px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .flow-nodes {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+      gap: 12px;
+      direction: ltr;
+    }
+    .node-btn {
+      appearance: none;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 12px;
+      color: var(--text);
+      cursor: pointer;
+      text-align: center;
+      transition: transform 0.18s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+      position: relative;
+    }
+    .node-btn:hover {
+      transform: translateY(-3px);
+      border-color: rgba(255, 255, 255, 0.28);
+    }
+    .node-btn.active {
+      border-color: var(--node-color, var(--cyan));
+      box-shadow: 0 0 0 1px var(--node-color, var(--cyan)), 0 10px 28px rgba(0, 0, 0, 0.45);
+      background: rgba(30, 41, 59, 0.95);
+    }
+    .node-step {
+      display: inline-block;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      margin-bottom: 8px;
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--node-color, var(--cyan));
+    }
+    .node-title {
+      font-weight: 800;
+      font-size: 0.96rem;
+      display: block;
+      margin-bottom: 4px;
+    }
+    .node-sub {
+      font-size: 0.78rem;
+      color: var(--muted);
+      font-family: 'JetBrains Mono', monospace;
+    }
+    .flow-detail {
+      margin-top: 20px;
+      padding: 20px 22px;
+      border-radius: 14px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--border);
+      border-right: 4px solid var(--cyan);
+    }
+    .flow-detail h3 {
+      font-size: 1.15rem;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .flow-detail p {
+      color: #cbd5e1;
+      margin-bottom: 12px;
+    }
+    .pill-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .pill {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.78rem;
+      padding: 4px 10px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--border);
+      color: #e2e8f0;
+    }
+
+    /* Timeline Cards */
+    .timeline {
+      display: grid;
+      gap: 20px;
+    }
+    .phase-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      position: relative;
+      overflow: hidden;
+    }
+    .phase-card::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      right: 0;
+      width: 5px;
+      height: 100%;
+      background: var(--accent, var(--cyan));
+    }
+    .phase-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .phase-title {
+      font-size: 1.2rem;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .phase-num {
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 700;
+      font-size: 0.9rem;
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--accent, var(--cyan));
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .file-tag {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.78rem;
+      color: #cbd5e1;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border);
+      padding: 4px 10px;
+      border-radius: 8px;
+      direction: ltr;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 14px;
+      margin-top: 12px;
+    }
+    .mini-box {
+      background: rgba(15, 23, 42, 0.75);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .mini-box h4 {
+      font-size: 0.96rem;
+      font-weight: 700;
+      margin-bottom: 6px;
+      color: #f8fafc;
+    }
+    .mini-box p, .mini-box li {
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    .mini-box ul {
+      padding-right: 18px;
+    }
+    .mini-box li { margin-bottom: 4px; }
+
+    /* Code Blocks */
+    .code-wrap {
+      position: relative;
+      margin-top: 14px;
+      background: #070b14;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      direction: ltr;
+    }
+    .code-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 14px;
+      background: rgba(255, 255, 255, 0.03);
+      border-bottom: 1px solid var(--border);
+      font-size: 0.78rem;
+      color: var(--muted);
+      font-family: 'JetBrains Mono', monospace;
+    }
+    .copy-btn {
+      background: rgba(255, 255, 255, 0.08);
+      color: #e2e8f0;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 4px 10px;
+      font-size: 0.75rem;
+      font-family: 'Cairo', sans-serif;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .copy-btn:hover { background: rgba(255, 255, 255, 0.16); }
+    pre {
+      padding: 14px 16px;
+      overflow-x: auto;
+      font-size: 0.84rem;
+      line-height: 1.65;
+      color: #e2e8f0;
+    }
+
+    /* Table */
+    .table-wrap {
+      overflow-x: auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+    }
+    th, td {
+      padding: 13px 16px;
+      text-align: right;
+      border-bottom: 1px solid var(--border);
+    }
+    th {
+      background: rgba(255, 255, 255, 0.04);
+      font-weight: 700;
+      color: #f8fafc;
+    }
+    tr:last-child td { border-bottom: none; }
+    td { color: #cbd5e1; }
+
+    /* Lessons / Troubleshooting */
+    .lessons-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 16px;
+    }
+    .lesson {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+    }
+    .lesson-tag {
+      display: inline-block;
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: rgba(244, 63, 94, 0.14);
+      color: #fda4af;
+      margin-bottom: 8px;
+    }
+    .lesson h4 {
+      font-size: 1rem;
+      margin-bottom: 6px;
+    }
+    .lesson p {
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+    .lesson .fix {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px dashed var(--border);
+      color: #6ee7b7;
+      font-size: 0.87rem;
+    }
+
+    /* Interview Accordion */
+    .qa-list {
+      display: grid;
+      gap: 12px;
+    }
+    details.qa {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 20px;
+      transition: border-color 0.2s;
+    }
+    details.qa[open] {
+      border-color: rgba(6, 182, 212, 0.45);
+    }
+    details.qa summary {
+      cursor: pointer;
+      font-weight: 700;
+      font-size: 1rem;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    details.qa summary::after {
+      content: "+";
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 1.2rem;
+      color: var(--cyan);
+    }
+    details.qa[open] summary::after {
+      content: "−";
+    }
+    details.qa .ans {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      color: #cbd5e1;
+      font-size: 0.93rem;
+    }
+
+    footer {
+      margin-top: 64px;
+      padding-top: 24px;
+      border-top: 1px solid var(--border);
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.86rem;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span>TaskFlow DevOps Reference</span>
+      </div>
+      <nav class="nav-links">
+        <a href="#flow">المعمارية والـ Flow</a>
+        <a href="#phases">الخطوات بالتفصيل</a>
+        <a href="#env-map">خريطة البورتات والـ Env</a>
+        <a href="#lessons">أخطاء حقيقية حليناها</a>
+        <a href="#interview">أسئلة الإنترفيو</a>
+        <a href="#cheatsheet">أوامر سريعة</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Hero -->
+    <section class="hero" style="margin-top: 0;">
+      <div class="badge">Docker + Nginx + .NET 10 + Angular 22.3 + GitHub Actions CI/CD</div>
+      <h1>رحلة الـ Dockerization والـ CI/CD الكاملة في TaskFlow</h1>
+      <p>
+        مرجع تفاعلي مرتّب يشرح كل خطوة عملناها من أول تحويل المشروع لـ Containers، مرورًا بـ Nginx Reverse Proxy و SignalR WebSockets و Docker Compose، لحد ما بقى أي <code>git push</code> على <code>main</code> يعمل اختبارات تلقائية وينشر على السيرفر بالـ SSH بدون أي تدخل يدوي.
+      </p>
+      <div class="hero-stats">
+        <div class="stat">
+          <span class="stat-num" style="color: var(--emerald);">4</span>
+          <span class="stat-label">Docker Containers شغالة مع بعض</span>
+        </div>
+        <div class="stat">
+          <span class="stat-num" style="color: var(--purple);">111</span>
+          <span class="stat-label">اختبار Integration بـ Testcontainers</span>
+        </div>
+        <div class="stat">
+          <span class="stat-num" style="color: var(--cyan);">2</span>
+          <span class="stat-label">GitHub Workflows (CI + SSH Deploy)</span>
+        </div>
+        <div class="stat">
+          <span class="stat-num" style="color: var(--amber);">1</span>
+          <span class="stat-label">أمر واحد لتشغيل الـ Stack بالكامل</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Architecture Flow -->
+    <section id="flow">
+      <div class="section-head">
+        <h2>1. الـ End-to-End Flow التفاعلي</h2>
+        <span class="sub">اضغط على أي خطوة عشان تشوف دورها، الملفات بتاعتها، وبتشتغل إزاي</span>
+      </div>
+
+      <div class="flow-shell">
+        <div class="flow-hint">💡 من أول ما تعمل <code>git push</code> على جهازك لحد ما المستخدم يفتح التطبيق على السيرفر:</div>
+        <div class="flow-nodes" id="flowNodes">
+          <button class="node-btn active" data-id="push" style="--node-color: #38bdf8;">
+            <span class="node-step">STEP 1</span>
+            <span class="node-title">Git Push → main</span>
+            <span class="node-sub">Private Repo</span>
+          </button>
+          <button class="node-btn" data-id="ci" style="--node-color: #06b6d4;">
+            <span class="node-step">STEP 2</span>
+            <span class="node-title">GitHub CI</span>
+            <span class="node-sub">Parallel Jobs</span>
+          </button>
+          <button class="node-btn" data-id="cd" style="--node-color: #f43f5e;">
+            <span class="node-step">STEP 3</span>
+            <span class="node-title">Deploy via SSH</span>
+            <span class="node-sub">Native OpenSSH</span>
+          </button>
+          <button class="node-btn" data-id="web" style="--node-color: #10b981;">
+            <span class="node-step">STEP 4</span>
+            <span class="node-title">web (Nginx)</span>
+            <span class="node-sub">:4200 → :80</span>
+          </button>
+          <button class="node-btn" data-id="api" style="--node-color: #8b5cf6;">
+            <span class="node-step">STEP 5</span>
+            <span class="node-title">api (.NET 10)</span>
+            <span class="node-sub">api:8080</span>
+          </button>
+          <button class="node-btn" data-id="data" style="--node-color: #3b82f6;">
+            <span class="node-step">STEP 6</span>
+            <span class="node-title">Postgres + Mailpit</span>
+            <span class="node-sub">:5432 &amp; :1025</span>
+          </button>
+        </div>
+
+        <div class="flow-detail" id="flowDetail"></div>
+      </div>
+    </section>
+
+    <!-- 5 Detailed Phases -->
+    <section id="phases">
+      <div class="section-head">
+        <h2>2. شرح كل مرحلة عملناها بالتفصيل</h2>
+        <span class="sub">ليه اخترنا كل قرار وإزاي تشرحه بثقة</span>
+      </div>
+
+      <div class="timeline">
+        <!-- Phase 1 -->
+        <article class="phase-card" style="--accent: var(--purple);">
+          <div class="phase-header">
+            <div class="phase-title">
+              <span class="phase-num">01</span>
+              <span>تغليف الـ Backend (.NET 10 API Containerization)</span>
+            </div>
+            <div class="pill-row">
+              <span class="file-tag">.dockerignore</span>
+              <span class="file-tag">src/TaskFlow.API/Dockerfile</span>
+              <span class="file-tag">Program.cs</span>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="mini-box">
+              <h4>Multi-Stage Build + Layer Caching</h4>
+              <ul>
+                <li><strong>Stage 1 (<code>dotnet/sdk:10.0</code>):</strong> بننسخ ملفات الـ <code>.csproj</code> الأربعة الأول ونشغّل <code>dotnet restore</code> قبل ما ننسخ كود الـ C#. النتيجة؟ أي تعديل في الكود مش بيعيد تحميل NuGet packages!</li>
+                <li><strong>Stage 2 (<code>dotnet/aspnet:10.0</code>):</strong> بننقل <code>/app/publish</code> بس لصورة Runtime خفيفة (~220MB بدل ~800MB).</li>
+              </ul>
+            </div>
+            <div class="mini-box">
+              <h4>الأمان وتجهيز الـ API ورا Nginx</h4>
+              <ul>
+                <li><strong>Non-Root (<code>USER $APP_UID</code>):</strong> التطبيق شغّال بمستخدم بدون صلاحيات root على بورت <code>8080</code>.</li>
+                <li><strong><code>DisableHttpsRedirection</code>:</strong> شرط في <code>Program.cs</code> بيمنع تحذيرات HTTPS redirect جوه Docker لأن Nginx هو اللي بيواجه المتصفح.</li>
+                <li><strong><code>UseForwardedHeaders()</code> + <code>/health</code>:</strong> قراءة IP العميل الحقيقي للـ Rate Limiter + endpoint خفيف لفحص الصحة.</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- Phase 2 -->
+        <article class="phase-card" style="--accent: var(--emerald);">
+          <div class="phase-header">
+            <div class="phase-title">
+              <span class="phase-num">02</span>
+              <span>تغليف الـ Frontend (Angular 22.3 + Nginx Reverse Proxy)</span>
+            </div>
+            <div class="pill-row">
+              <span class="file-tag">src/TaskFlow.Web/Dockerfile</span>
+              <span class="file-tag">src/TaskFlow.Web/nginx.conf</span>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="mini-box">
+              <h4>Multi-Stage Build بدون Node.js في الإنتاج</h4>
+              <ul>
+                <li><strong>Stage 1 (<code>node:26-alpine</code>):</strong> بيثبّت الحزم بـ <code>npm install --no-audit --no-fund</code> ويبني الإنتاج بـ <code>npm run build</code>.</li>
+                <li><strong>Stage 2 (<code>nginx:1.27-alpine</code>):</strong> صورة ~45MB فيها ملفات HTML/JS/CSS المضغوطة فقط — مفيش Node ولا <code>node_modules</code>.</li>
+              </ul>
+            </div>
+            <div class="mini-box">
+              <h4>ليه Nginx شغال Reverse Proxy؟</h4>
+              <ul>
+                <li><strong>Same-Origin:</strong> المتصفح بيكلم <code>:4200</code> بس، و Nginx بيحوّل <code>/api/</code> و <code>/hubs/</code> داخليًا لـ <code>http://api:8080</code> → مفيش CORS preflights ولا مشاكل شهادات.</li>
+                <li><strong>SignalR WebSockets:</strong> استخدام <code>map $http_upgrade $connection_upgrade</code> + <code>proxy_http_version 1.1</code> + <code>proxy_read_timeout 3600s</code> عشان اتصال الـ WebSocket يفضل مفتوح.</li>
+                <li><strong>SPA &amp; Caching:</strong> <code>try_files $uri $uri/ /index.html</code> + <code>no-cache</code> لـ <code>index.html</code> و <code>1y immutable</code> للملفات الـ hashed.</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- Phase 3 -->
+        <article class="phase-card" style="--accent: var(--blue);">
+          <div class="phase-header">
+            <div class="phase-title">
+              <span class="phase-num">03</span>
+              <span>ربط الـ 4 حاويات بـ Docker Compose &amp; Healthchecks</span>
+            </div>
+            <div class="pill-row">
+              <span class="file-tag">docker-compose.yml</span>
+              <span class="file-tag">.env.example</span>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="mini-box">
+              <h4>ترتيب التشغيل الذكي (Dependency Chain)</h4>
+              <ul>
+                <li><code>postgres</code> (healthcheck: <code>pg_isready</code>) + <code>mailpit</code> يشتغلوا الأول.</li>
+                <li><code>api</code> تستنى <code>postgres: service_healthy</code>، ولها healthcheck بـ <code>bash /dev/tcp/127.0.0.1/8080</code> (لأن صورة <code>aspnet:10.0</code> مفيهاش <code>curl</code>).</li>
+                <li><code>web</code> تستنى <code>api: service_healthy</code> وتفحص نفسها بـ <code>wget</code>.</li>
+              </ul>
+            </div>
+            <div class="mini-box">
+              <h4>وضعين تشغيل: Full Stack أو Hybrid Dev</h4>
+              <ul>
+                <li><strong>Full Stack:</strong> <code>docker compose up -d --build</code> بيشغّل الـ 4 حاويات مع بعض.</li>
+                <li><strong>Hybrid Local Dev:</strong> <code>docker compose up -d postgres mailpit</code> بيشغّل الداتابيز والإيميل بس عشان تشتغل بـ Visual Studio و <code>ng serve</code> محليًا بـ Hot Reload.</li>
+                <li><strong>Double Underscore (<code>__</code>):</strong> في .NET، متغير زي <code>Smtp__Host=mailpit</code> بيعمل override لـ <code>Smtp:Host</code> في <code>appsettings.json</code>.</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- Phase 4 -->
+        <article class="phase-card" style="--accent: var(--cyan);">
+          <div class="phase-header">
+            <div class="phase-title">
+              <span class="phase-num">04</span>
+              <span>التكامل المستمر — GitHub Actions CI</span>
+            </div>
+            <div class="pill-row">
+              <span class="file-tag">.github/workflows/ci.yml</span>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="mini-box">
+              <h4>Job 1: Backend (.NET 10)</h4>
+              <ul>
+                <li>بيشتغل على <code>ubuntu-latest</code> (اللي عليه Docker جاهز).</li>
+                <li>بيبني بـ <code>dotnet build -c Release</code> وبعدها يشغّل <code>dotnet test --no-build -c Release</code>.</li>
+                <li>بيشغّل الـ <strong>111 اختبار Integration</strong> ضد حاويات PostgreSQL 17 و Mailpit مؤقتة عبر <strong>Testcontainers</strong>.</li>
+              </ul>
+            </div>
+            <div class="mini-box">
+              <h4>Job 2: Frontend (Angular 22.3) بالتوازي</h4>
+              <ul>
+                <li>بيشتغل في نفس الوقت مع الـ Backend عشان يوفّر نص وقت الـ CI.</li>
+                <li>بيعدّي على 3 بوابات جودة: <strong>ESLint</strong> (<code>npm run lint</code>) → <strong>Vitest</strong> (<code>npm test -- --watch=false</code>) → <strong>Production Build</strong> (<code>npm run build</code>).</li>
+                <li>مربوط على <code>push</code> و <code>pull_request</code> لفرع <code>main</code> فقط + زر تشغيل يدوي <code>workflow_dispatch</code>.</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <!-- Phase 5 -->
+        <article class="phase-card" style="--accent: var(--rose);">
+          <div class="phase-header">
+            <div class="phase-title">
+              <span class="phase-num">05</span>
+              <span>النشر التلقائي المستمر — Automated SSH Deployment (CD)</span>
+            </div>
+            <div class="pill-row">
+              <span class="file-tag">.github/workflows/deploy.yml</span>
+              <span class="file-tag">Repository Secrets</span>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="mini-box">
+              <h4>الربط الآمن بين GitHub والسيرفر</h4>
+              <ul>
+                <li>أنشأنا SSH Key مخصص للـ Deploy على السيرفر بـ <code>ed25519</code> وضفنا الـ <code>.pub</code> في <code>~/.ssh/authorized_keys</code>.</li>
+                <li>خزّنا <code>SSH_HOST</code> و <code>SSH_USER</code> و <code>SSH_KEY</code> كـ <strong>Repository Secrets</strong> مشفّرة في GitHub.</li>
+                <li>استخدمنا <strong>Native OpenSSH</strong> من على runner الـ Ubuntu مباشرة (<code>ssh -i ... bash -se</code>) لأعلى ثبات وأوضح logs.</li>
+              </ul>
+            </div>
+            <div class="mini-box">
+              <h4>سحب Private Repo وإعادة التشغيل بدون توقف</h4>
+              <ul>
+                <li>بيستخدم <code>secrets.GITHUB_TOKEN</code> المؤقت (مع <code>permissions: contents: read</code>) لعمل <code>git fetch</code> من الـ Private Repo، وبعدها بيرجّع الـ remote للرابط العادي عشان التوكن ما يتخزنش على السيرفر.</li>
+                <li>بيعمل <code>git init -b main</code> لو المجلد جديد (حتى لو فيه <code>.env</code> بالفعل!)، وبعدها <code>git checkout -B main FETCH_HEAD</code>.</li>
+                <li>يتأكد من وجود <code>.env</code> ثم ينفّذ <code>docker compose up -d --build --remove-orphans</code>.</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- Ports & Env Map -->
+    <section id="env-map">
+      <div class="section-head">
+        <h2>3. خريطة الحاويات والبورتات والشبكة الداخلية</h2>
+        <span class="sub">الفرق بين الـ Host Ports و الـ Docker Internal DNS</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>الخدمة (Service)</th>
+              <th>الصورة (Image)</th>
+              <th>من المتصفح / الجهاز (Host)</th>
+              <th>جوه شبكة Docker (Internal)</th>
+              <th>الـ Healthcheck</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong style="color: var(--emerald);">web</strong></td>
+              <td><code>nginx:1.27-alpine</code></td>
+              <td><code>http://&lt;IP&gt;:4200</code></td>
+              <td><code>web:80</code></td>
+              <td><code>wget -qO- http://127.0.0.1/</code></td>
+            </tr>
+            <tr>
+              <td><strong style="color: var(--purple);">api</strong></td>
+              <td><code>dotnet/aspnet:10.0</code></td>
+              <td><code>http://&lt;IP&gt;:8080/health</code></td>
+              <td><code>api:8080</code></td>
+              <td><code>bash /dev/tcp/127.0.0.1/8080</code></td>
+            </tr>
+            <tr>
+              <td><strong style="color: var(--blue);">postgres</strong></td>
+              <td><code>postgres:17</code></td>
+              <td><code>localhost:5433</code></td>
+              <td><code>postgres:5432</code></td>
+              <td><code>pg_isready -U taskflow</code></td>
+            </tr>
+            <tr>
+              <td><strong style="color: var(--amber);">mailpit</strong></td>
+              <td><code>axllent/mailpit:v1.33</code></td>
+              <td><code>http://&lt;IP&gt;:8025</code></td>
+              <td><code>mailpit:1025</code> (SMTP)</td>
+              <td>Built-in Mailpit healthcheck</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Real Debugging Lessons -->
+    <section id="lessons">
+      <div class="section-head">
+        <h2>4. مشاكل حقيقية قابلتنا وحليناها (كنز في أي إنترفيو!)</h2>
+        <span class="sub">الخبرة العملية اللي بتفرق بين الكلام النظري والتنفيذ الفعلي</span>
+      </div>
+
+      <div class="lessons-grid">
+        <div class="lesson">
+          <span class="lesson-tag">Lockfile OS Mismatch</span>
+          <h4>فشل <code>npm ci</code> على Linux بسبب <code>@emnapi/*</code></h4>
+          <p>ملف <code>package-lock.json</code> اتعمل على Windows، فحزم الـ native الاختيارية بتاعة Linux (زي Tailwind Oxide) مش موجودة فيه.</p>
+          <div class="fix">✅ الحل: بما إن <code>package.json</code> مثبّت إصدارات Exact، استخدمنا <code>npm install --no-audit --no-fund</code> في Dockerfile و CI.</div>
+        </div>
+
+        <div class="lesson">
+          <span class="lesson-tag">Windows IPv6 vs IPv4</span>
+          <h4><code>localhost:4200</code> كان بيفتح <code>ng serve</code> بدل Docker</h4>
+          <p>ويندوز بيحاول IPv6 (<code>[::1]:4200</code>) الأول، وده كان محجوز لـ <code>ng serve</code> المحلي، بينما Docker Nginx كان على IPv4 (<code>127.0.0.1:4200</code>).</p>
+          <div class="fix">✅ الحل: وقف <code>ng serve</code> المحلي وقت اختبار Docker أو ادخل على <code>http://127.0.0.1:4200</code>.</div>
+        </div>
+
+        <div class="lesson">
+          <span class="lesson-tag">Private Repo Auth</span>
+          <h4>السيرفر مش هيقدر يسحب بعد تحويل الـ Repo لـ Private</h4>
+          <p>أمر <code>git clone https://...</code> العادي بيفشل بدون صلاحيات بمجرد ما الـ Repo يبقى Private.</p>
+          <div class="fix">✅ الحل: استخدام <code>secrets.GITHUB_TOKEN</code> المؤقت أثناء الـ fetch فقط، وبعدها إعادة الـ remote URL للرابط العادي بدون توكن.</div>
+        </div>
+
+        <div class="lesson">
+          <span class="lesson-tag">POSIX sh vs Bash</span>
+          <h4>خروج <code>drone-ssh</code> بـ exit 1 بدون أي رسالة خطأ</h4>
+          <p>صيغة <code>${DEPLOY_DIR/#\~/$HOME}</code> خاصة بـ Bash بس وفشلت على <code>/bin/sh</code>، وكمان <code>git clone</code> بيفشل لو المجلد فيه <code>.env</code> بالفعل.</p>
+          <div class="fix">✅ الحل: الانتقال لـ Native OpenSSH (<code>bash -se</code>) واستخدام <code>git init -b main</code> + <code>git fetch</code> بدل <code>git clone</code>.</div>
+        </div>
+
+        <div class="lesson">
+          <span class="lesson-tag">SSH Argument Shifting</span>
+          <h4>خطأ <code>main.git</code> غير موجود على GitHub</h4>
+          <p>تمرير متغير فاضي <code>""</code> لـ <code>ssh</code> خلاه يتشال، فكل المتغيرات اتزحزحت خانة وقرأ <code>main</code> كأنه اسم الـ repo!</p>
+          <div class="fix">✅ الحل: إعطاء قيمة افتراضية غير فارغة <code>__DEFAULT__</code> قبل تمريرها لـ <code>ssh</code> وفحصها جوه السكربت.</div>
+        </div>
+
+        <div class="lesson">
+          <span class="lesson-tag">Container Healthcheck</span>
+          <h4>فحص صحة .NET 10 بدون <code>curl</code> أو <code>wget</code></h4>
+          <p>صورة <code>mcr.microsoft.com/dotnet/aspnet:10.0</code> خفيفة ومفيهاش <code>curl</code> عشان تقلل الحجم والثغرات.</p>
+          <div class="fix">✅ الحل: استخدام <code>/dev/tcp/127.0.0.1/8080</code> المدمج في Bash لعمل طلب HTTP لـ <code>/health</code> بدون تثبيت أي حزم إضافية.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interview Q&A -->
+    <section id="interview">
+      <div class="section-head">
+        <h2>5. لو اتسألت في الكلام ده في إنترفيو — إجابات جاهزة</h2>
+        <span class="sub">اضغط على أي سؤال لعرض الإجابة النموذجية</span>
+      </div>
+
+      <div class="qa-list">
+        <details class="qa" open>
+          <summary>ليه استخدمت Multi-Stage Build في Dockerfiles بتاعة الـ .NET والـ Angular؟</summary>
+          <div class="ans">
+            عشان أفصل بيئة الـ Build التقيلة (SDK أو Node.js + <code>node_modules</code>) عن بيئة الـ Runtime اللي بتشتغل في الإنتاج. ده بيقلل حجم الصورة بشكل ضخم (صورة Angular نزلت لـ ~45MB على Nginx، والـ API على <code>aspnet:10.0</code> بدون SDK)، وبيقلل سطح الهجوم (Attack Surface) وبيسرّع النشر.
+          </div>
+        </details>
+
+        <details class="qa">
+          <summary>إزاي سرّعت بناء صورة الـ .NET في Docker؟</summary>
+          <div class="ans">
+            عن طريق استغلال <strong>Docker Layer Caching</strong>: نسخت ملفات الـ <code>.csproj</code> بس في الأول وعملت <code>dotnet restore</code> قبل ما أنسخ كود الـ C#. فلو عدّلت في الكود من غير ما أضيف NuGet packages جديدة، Docker بيعيد استخدام طبقة الـ restore من الكاش وبيبني في ثواني.
+          </div>
+        </details>
+
+        <details class="qa">
+          <summary>ليه حطيت Nginx قدام Angular و .NET API بدل ما المتصفح يكلم الـ API مباشرة؟</summary>
+          <div class="ans">
+            عشان أعمل <strong>Same-Origin Reverse Proxy</strong>: المتصفح بيكلم دومين/بورت واحد بس، و Nginx بيقدّم ملفات الـ SPA وبيحوّل <code>/api/</code> و <code>/hubs/</code> داخليًا للـ API عبر شبكة Docker الخاصة. ده بيلغي مشاكل CORS preflight، بيخلّي <code>Retry-After</code> والـ WebSockets يشتغلوا بسلاسة، وبيديني Gzip و Caching headers محترمة.
+          </div>
+        </details>
+
+        <details class="qa">
+          <summary>إيه الإعدادات اللي احتجتها عشان SignalR WebSockets يشتغل ورا Nginx؟</summary>
+          <div class="ans">
+            4 حاجات أساسية في <code>location /hubs/</code>: تفعيل <code>proxy_http_version 1.1</code>، تمرير هيدرز <code>Upgrade</code> و <code>Connection</code> باستخدام <code>map $http_upgrade $connection_upgrade</code> (عشان يدعم POST negotiate والـ WebSocket Upgrade مع بعض)، وتزويد <code>proxy_read_timeout 3600s</code> عشان Nginx ما يفصلش الاتصال بعد 60 ثانية.
+          </div>
+        </details>
+
+        <details class="qa">
+          <summary>إزاي بتضمن إن الـ API ما يبدأش قبل ما PostgreSQL تكون جاهزة فعليًا؟</summary>
+          <div class="ans">
+            <code>depends_on</code> لوحدها بتستنى الـ container يبدأ بس مش إن الخدمة جواه جاهزة. فحطيت <code>healthcheck</code> لكل خدمة (<code>pg_isready</code> لـ Postgres و <code>/health</code> لـ API) واستخدمت <code>condition: service_healthy</code> عشان الـ API يستنى Postgres والـ Web يستنى الـ API.
+          </div>
+        </details>
+
+        <details class="qa">
+          <summary>إزاي شغّلت الـ Integration Tests في GitHub Actions بدون داتابيز خارجية؟</summary>
+          <div class="ans">
+            الاختبارات (111 اختبار) بتستخدم <strong>Testcontainers</strong> مع <code>WebApplicationFactory</code>. وبما إن <code>ubuntu-latest</code> على GitHub Actions عليه Docker جاهز، كل تشغيل للـ CI بيقوم حاويات PostgreSQL 17 و Mailpit مؤقتة ونضيفة، ينفّذ الميجريشنز والاختبارات، وبعدين يمسحها تلقائيًا.
+          </div>
+        </details>
+
+        <details class="qa">
+          <summary>إزاي أمّنت النشر التلقائي (CD) من GitHub Actions للسيرفر لـ Private Repo؟</summary>
+          <div class="ans">
+            عملت مفتاح SSH مخصص (<code>ed25519</code>) وحطيت الـ Private Key والـ Host والـ User في GitHub Repository Secrets، ومرّرت <code>secrets.GITHUB_TOKEN</code> المؤقت (بصلاحية <code>contents: read</code> فقط) لسحب الكود من الـ Private Repo بدون تخزين أي توكن على السيرفر، مع إبقاء ملف <code>.env</code> محليًا على السيرفر وخارج Git تمامًا.
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- Cheat Sheet -->
+    <section id="cheatsheet">
+      <div class="section-head">
+        <h2>6. أوامر السيرفر والتشغيل اليومي (انسخ ونفّذ)</h2>
+        <span class="sub">اضغط "نسخ" جنب أي أمر</span>
+      </div>
+
+      <div class="grid-2">
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>Server: Check Running Stack</span>
+            <button class="copy-btn" onclick="copyCode(this)">نسخ</button>
+          </div>
+          <pre>cd ~/TaskFlow
+docker compose ps
+curl -s http://localhost:8080/health</pre>
+        </div>
+
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>Server: Live Logs (API &amp; Web)</span>
+            <button class="copy-btn" onclick="copyCode(this)">نسخ</button>
+          </div>
+          <pre>cd ~/TaskFlow
+docker compose logs -f api
+docker compose logs -f web</pre>
+        </div>
+
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>Local: Full Stack vs Hybrid Dev</span>
+            <button class="copy-btn" onclick="copyCode(this)">نسخ</button>
+          </div>
+          <pre># Full stack (all 4 containers)
+docker compose up -d --build
+
+# Hybrid dev (only Postgres + Mailpit)
+docker compose up -d postgres mailpit</pre>
+        </div>
+
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>Server: Rebuild Single Service</span>
+            <button class="copy-btn" onclick="copyCode(this)">نسخ</button>
+          </div>
+          <pre>cd ~/TaskFlow
+docker compose up -d --build api
+docker compose up -d --build web</pre>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      TaskFlow DevOps Reference — <code>.github/workflows/ci.yml</code> • <code>.github/workflows/deploy.yml</code> • <code>docker-compose.yml</code>
+    </footer>
+  </main>
+
+  <script>
+    const nodeData = {
+      push: {
+        color: '#38bdf8',
+        title: '1. Git Push / PR → فرع main (Production)',
+        desc: 'أي تعديل بيتدمج أو يترفع على فرع main في المستودع الخاص (Private Repo) بيشغّل تلقائيًا الـ CI والـ CD في GitHub Actions. ملفات الـ prototypes والـ .env مستبعدة تمامًا عبر .gitignore.',
+        pills: ['Branch: main', 'Private Repo', '.gitignore clean', 'Zero secrets in Git']
+      },
+      ci: {
+        color: '#06b6d4',
+        title: '2. GitHub Actions CI (.github/workflows/ci.yml)',
+        desc: 'بيشغّل 2 Jobs بالتوازي على ubuntu-latest: الأول بيبني .NET 10 (Release) ويشغّل 111 اختبار Integration بـ Testcontainers (Postgres 17 + Mailpit)، والتاني بيشغّل ESLint + Vitest + Angular Production Build.',
+        pills: ['Parallel Jobs', '111 Testcontainers Tests', 'ESLint + Vitest', 'workflow_dispatch']
+      },
+      cd: {
+        color: '#f43f5e',
+        title: '3. Automated SSH Deploy (.github/workflows/deploy.yml)',
+        desc: 'يتصل بالسيرفر باستخدام Native OpenSSH ومفتاح ed25519 من Repository Secrets، يسحب آخر نسخة من main باستخدام GITHUB_TOKEN المؤقت (من غير ما يخزّن التوكن)، يتأكد من ~/TaskFlow/.env، ويشغّل docker compose up -d --build --remove-orphans.',
+        pills: ['Native OpenSSH', 'SSH_HOST / SSH_USER / SSH_KEY', 'GITHUB_TOKEN (contents: read)', 'Zero manual steps']
+      },
+      web: {
+        color: '#10b981',
+        title: '4. حاوية web (Angular 22.3 + Nginx 1.27 Alpine)',
+        desc: 'الواجهة الوحيدة اللي بتستقبل المتصفح على بورت 4200. بتقدّم ملفات Angular المضغوطة (Gzip + 1y cache)، وتعمل Reverse Proxy لـ /api/ و /hubs/ (مع دعم SignalR WebSockets و timeout 3600s) لـ api:8080.',
+        pills: ['Port 4200 → 80', 'Same-Origin Proxy', 'SignalR WebSockets', '~45MB Runtime Image']
+      },
+      api: {
+        color: '#8b5cf6',
+        title: '5. حاوية api (.NET 10 ASP.NET Core — Non-Root)',
+        desc: 'مبنية بـ Multi-Stage Dockerfile مع Layer Caching لـ .csproj، شغالة بـ USER $APP_UID على بورت 8080، فيها DisableHttpsRedirection=true و UseForwardedHeaders()، و endpoint /health مفحوص بـ bash /dev/tcp.',
+        pills: ['Port 8080', 'USER $APP_UID', 'GET /health', 'Auto EF Core Migrate (Dev)']
+      },
+      data: {
+        color: '#3b82f6',
+        title: '6. حاويات البنية التحتية (PostgreSQL 17 + Mailpit)',
+        desc: 'PostgreSQL 17 بتخزّن البيانات في Volume دائم (taskflow-pgdata) مع healthcheck (pg_isready)، و Mailpit بيلتقط كل إيميلات الـ SMTP من الـ API على mailpit:1025 ويعرضها على بورت 8025.',
+        pills: ['postgres:5432 (Host 5433)', 'Volume: taskflow-pgdata', 'mailpit:1025 (UI 8025)', 'Internal Docker DNS']
+      }
+    };
+
+    const detailBox = document.getElementById('flowDetail');
+    const buttons = document.querySelectorAll('.node-btn');
+
+    function renderNode(id) {
+      const d = nodeData[id];
+      detailBox.style.borderRightColor = d.color;
+      detailBox.innerHTML = `
+        <h3 style="color: ${d.color};">${d.title}</h3>
+        <p>${d.desc}</p>
+        <div class="pill-row">
+          ${d.pills.map(p => `<span class="pill">${p}</span>`).join('')}
+        </div>
+      `;
+    }
+
+    buttons.forEach(btn => {
+      btn.addEventListener('click', () => {
+        buttons.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        renderNode(btn.dataset.id);
+      });
+    });
+
+    renderNode('push');
+
+    function copyCode(btn) {
+      const pre = btn.closest('.code-wrap').querySelector('pre');
+      navigator.clipboard.writeText(pre.innerText).then(() => {
+        const old = btn.textContent;
+        btn.textContent = 'تم النسخ ✓';
+        setTimeout(() => (btn.textContent = old), 1400);
+      });
+    }
+  </script>
+</body>
+</html>

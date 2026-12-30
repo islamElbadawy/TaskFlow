@@ -5,18 +5,33 @@ using TaskFlow.Domain.Enums;
 namespace TaskFlow.Application.Common.Email;
 
 /// <summary>
-/// Which notifications are also sent by email, and what those emails say. Only <see cref="NotificationType.TaskAssigned"/>
-/// and <see cref="NotificationType.DeadlineApproaching"/> are emailed; the other types stay in-app only.
+/// Which notifications are also sent by email by default, and what those emails say.
+/// <see cref="NotificationType.SystemAnnouncement"/> can opt into email per broadcast.
 /// </summary>
 public static class NotificationEmails
 {
     public static bool IsEmailed(NotificationType type) =>
         type is NotificationType.TaskAssigned or NotificationType.DeadlineApproaching;
 
-    /// <param name="notificationMessage">The notification's own text, e.g. <c>Manager User assigned you "Write docs"</c>.</param>
     public static EmailMessage Create(NotificationType type, string toEmail, string toName, string notificationMessage,
         string? taskTitle, DateTime? dueDate)
     {
+        if (type is NotificationType.SystemAnnouncement or NotificationType.TeamSuspended or NotificationType.TeamReactivated)
+        {
+            var annSubject = type switch
+            {
+                NotificationType.TeamSuspended => "Taskaty: Team suspended",
+                NotificationType.TeamReactivated => "Taskaty: Team reactivated",
+                _ => "Taskaty Announcement"
+            };
+            var annText = $"Hi {toName},\r\n\r\n{notificationMessage}\r\n\r\nOpen Taskaty for details.\r\n";
+            var annHtml =
+                $"<p>Hi {Encode(toName)},</p>" +
+                $"<p>{Encode(notificationMessage)}</p>" +
+                "<p>Open Taskaty for details.</p>";
+            return new EmailMessage(toEmail, toName, annSubject, annText, annHtml);
+        }
+
         var title = taskTitle ?? "a task";
         var subject = type switch
         {

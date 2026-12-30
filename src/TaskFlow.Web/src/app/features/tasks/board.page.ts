@@ -1,4 +1,3 @@
-import { httpResource } from '@angular/common/http';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -6,6 +5,7 @@ import {
   OnDestroy,
   OnInit,
   computed,
+  effect,
   inject,
   signal,
   viewChild,
@@ -24,12 +24,12 @@ import {
   TaskListItem,
   TaskPriority,
   TaskStatus,
-  User,
 } from '../../core/api/models';
 import { AuthStore } from '../../core/auth/auth.store';
-import { canCreateTask, canMoveTask, isAdmin } from '../../core/domain/permissions';
+import { canCreateTask, canFilterByAssignee, canMoveTask } from '../../core/domain/permissions';
 import { TranslationService } from '../../core/i18n/translation.service';
 import { RealtimeClient } from '../../core/realtime/realtime-client';
+import { TeamContextStore } from '../../core/teams/team-context.store';
 import { StaggerDirective } from '../../shared/motion/stagger.directive';
 import { TaskHeroService } from '../../shared/motion/task-hero.service';
 import { AppAvatar } from '../../shared/ui/avatar';
@@ -82,7 +82,7 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
       <div class="flex items-center justify-between gap-4 flex-wrap">
         <h1 class="display text-3xl font-extrabold" tabindex="-1">{{ i18n.t('board') }}</h1>
         @if (mayCreate()) {
-          <a routerLink="/tasks/new" [state]="{ from: 'board' }" appButton>
+          <a [routerLink]="['/teams', teamId(), 'tasks', 'new']" [state]="{ from: 'board' }" appButton>
             <svg lucidePlus class="size-[18px]" [strokeWidth]="2" aria-hidden="true"></svg>
             <span>{{ i18n.t('newTask') }}</span>
           </a>
@@ -132,7 +132,7 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
           </select>
         </label>
 
-        @if (isAdmin()) {
+        @if (canFilterAssignee()) {
           <label class="relative">
             <span class="sr-only">{{ i18n.t('assignee') }}</span>
             <select
@@ -146,8 +146,8 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
             >
               <option value="">{{ i18n.t('assignee') }}: {{ i18n.t('anyone') }}</option>
               <option value="unassigned">{{ i18n.t('unassigned') }}</option>
-              @for (u of activeUsers(); track u.id) {
-                <option [value]="u.id">{{ u.fullName }}</option>
+              @for (m of activeMembers(); track m.userId) {
+                <option [value]="m.userId">{{ m.fullName }}</option>
               }
             </select>
           </label>
@@ -165,8 +165,8 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
             (change)="setFilter({ createdById: selectVal($event) })"
           >
             <option value="">{{ i18n.t('createdBy') }}: {{ i18n.t('anyone') }}</option>
-            @for (u of allUsers(); track u.id) {
-              <option [value]="u.id">{{ u.fullName }}</option>
+            @for (m of allMembers(); track m.userId) {
+              <option [value]="m.userId">{{ m.fullName }}</option>
             }
           </select>
         </label>
@@ -357,6 +357,7 @@ export class BoardPage implements OnInit, OnDestroy {
   protected readonly store = inject(BoardStore);
   protected readonly i18n = inject(TranslationService);
   private readonly auth = inject(AuthStore);
+  private readonly teamContext = inject(TeamContextStore);
   private readonly drag = inject(BoardDragService);
   private readonly hero = inject(TaskHeroService);
   private readonly realtime = inject(RealtimeClient);
@@ -367,15 +368,16 @@ export class BoardPage implements OnInit, OnDestroy {
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
 
-  protected readonly isAdmin = computed(() => isAdmin(this.auth.user()));
-  protected readonly mayCreate = computed(() => canCreateTask(this.auth.user()));
+  protected readonly teamId = this.teamContext.activeTeamId;
+  protected readonly myRole = this.teamContext.myRole;
+  protected readonly canFilterAssignee = computed(() => canFilterByAssignee(this.myRole()));
+  protected readonly mayCreate = computed(() => canCreateTask(this.myRole()));
   protected readonly statuses = TASK_STATUSES;
   protected readonly priorities = TASK_PRIORITIES;
   protected readonly openMenuTaskId = signal<string | null>(null);
 
-  private readonly usersResource = httpResource<User[]>(() => '/api/users');
-  protected readonly allUsers = computed(() => this.usersResource.value() ?? []);
-  protected readonly activeUsers = computed(() => this.allUsers().filter((u) => u.isActive));
+  protected readonly allMembers = this.teamContext.members;
+  protected readonly activeMembers = this.teamContext.activeMembers;
 
   protected readonly assigneeFilterValue = computed(() => {
     const f = this.store.filters();
@@ -383,13 +385,23 @@ export class BoardPage implements OnInit, OnDestroy {
     return f.assignedToId ?? '';
   });
 
+  constructor() {
+    effect(() => {
+      const id = this.teamId();
+      if (id) {
+        this.store.load(id, {});
+      }
+    });
+  }
+
   ngOnInit(): void {
-    this.store.load();
     this.unsubscribeBoardChanged = this.realtime.onBoardChanged((change) => {
+      const id = this.teamId();
+      if (!id || change.teamId !== id) return;
       if (change.actorId && change.actorId === this.auth.user()?.id) return;
       if (this.drag.wasJustDragging()) return;
       if (this.syncTimer) clearTimeout(this.syncTimer);
-      this.syncTimer = setTimeout(() => this.store.load(this.store.filters(), true), 250);
+      this.syncTimer = setTimeout(() => this.store.load(id, this.store.filters(), true), 250);
     });
   }
 
@@ -423,7 +435,7 @@ export class BoardPage implements OnInit, OnDestroy {
   }
 
   protected mayMove(task: TaskListItem): boolean {
-    return canMoveTask(task, this.auth.user());
+    return canMoveTask(task, this.auth.user()?.id ?? null, this.myRole());
   }
 
   protected selectVal(event: Event): string | undefined {
@@ -440,7 +452,7 @@ export class BoardPage implements OnInit, OnDestroy {
   }
 
   protected setFilter(patch: Partial<BoardFilters>): void {
-    void this.store.load({ ...this.store.filters(), ...patch });
+    void this.store.load(this.teamId(), { ...this.store.filters(), ...patch });
   }
 
   protected setAssigneeFilter(value: string | undefined): void {
@@ -449,7 +461,7 @@ export class BoardPage implements OnInit, OnDestroy {
       unassigned: value === 'unassigned' ? true : undefined,
       assignedToId: value && value !== 'unassigned' ? value : undefined,
     };
-    void this.store.load(next);
+    void this.store.load(this.teamId(), next);
   }
 
   protected onSearchInput(value: string): void {
@@ -461,7 +473,7 @@ export class BoardPage implements OnInit, OnDestroy {
 
   protected clearFilters(): void {
     if (this.searchTimer) clearTimeout(this.searchTimer);
-    this.store.load({});
+    this.store.load(this.teamId(), {});
   }
 
   protected onCardPointerDown(event: PointerEvent, task: TaskListItem, locked: boolean): void {
@@ -499,7 +511,9 @@ export class BoardPage implements OnInit, OnDestroy {
       '.tf-task-title',
     );
     this.hero.markSource(titleEl);
-    void this.router.navigate(['/tasks', task.id], { state: { from: 'board' } });
+    const id = this.teamId();
+    if (!id) return;
+    void this.router.navigate(['/teams', id, 'tasks', task.id], { state: { from: 'board' } });
   }
 
   protected toggleCardMenu(event: Event, taskId: string): void {
@@ -524,10 +538,14 @@ export class BoardPage implements OnInit, OnDestroy {
 
   protected openTaskFromMenu(taskId: string): void {
     this.closeCardMenu();
-    void this.router.navigate(['/tasks', taskId], { state: { from: 'board' } });
+    const id = this.teamId();
+    if (!id) return;
+    void this.router.navigate(['/teams', id, 'tasks', taskId], { state: { from: 'board' } });
   }
 
   protected goToNewTask(): void {
-    void this.router.navigate(['/tasks/new'], { state: { from: 'board' } });
+    const id = this.teamId();
+    if (!id) return;
+    void this.router.navigate(['/teams', id, 'tasks', 'new'], { state: { from: 'board' } });
   }
 }

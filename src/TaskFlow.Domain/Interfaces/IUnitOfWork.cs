@@ -6,10 +6,13 @@ namespace TaskFlow.Domain.Interfaces;
 public interface IUnitOfWork
 {
     IRepository<User> Users { get; }
+    IRepository<Team> Teams { get; }
+    IRepository<TeamMember> TeamMembers { get; }
     IRepository<TaskItem> TasksItems { get; }
     IRepository<Comment> Comments { get; }
     IRepository<Notification> Notifications { get; }
     IRepository<OutboxMessage> OutboxMessages { get; }
+    IRepository<SystemAnnouncement> SystemAnnouncements { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

@@ -169,6 +169,17 @@ if (app.Environment.IsDevelopment())
     await seeder.SeedAsync();
 }
 
+// Optional: promote an existing account to Super Admin on startup in any environment.
+var superAdminEmail = app.Configuration["SUPER_ADMIN_EMAIL"]?.Trim().ToLowerInvariant();
+if (!string.IsNullOrEmpty(superAdminEmail))
+{
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<TaskFlow.Infrastructure.Data.Context.ApplicationDbContext>();
+    await db.Users
+        .Where(u => u.Email == superAdminEmail && !u.IsSuperAdmin)
+        .ExecuteUpdateAsync(s => s.SetProperty(u => u.IsSuperAdmin, true));
+}
+
 app.Run();
 // Makes the implicit Program class visible to WebApplicationFactory<Program> in the integration tests.
 public partial class Program { }

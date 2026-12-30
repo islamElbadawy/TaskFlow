@@ -2,6 +2,8 @@
 
 public record TaskDto(
     Guid Id,
+    Guid TeamId,
+    string TeamName,
     string Title,
     string Description,
     string Status,

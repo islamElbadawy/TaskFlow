@@ -13,9 +13,10 @@ public sealed class ValidationTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task Validator_failure_is_a_validation_problem_with_field_errors()
     {
-        var user = await factory.RegisterManagerAsync("Vera");
+        var user = await factory.RegisterAsync("Vera");
+        var teamId = await TaskFlowApiFactory.CreateTeamAsync(user.Client, "Validation Team");
 
-        var response = await user.Client.PostAsJsonAsync("/api/tasks",
+        var response = await user.Client.PostAsJsonAsync($"/api/teams/{teamId}/tasks",
             new { title = "Test: bad priority", description = "", priority = "Urgent" });
 
         var errors = await ErrorsAsync(response, "One or more validation errors occurred.");
@@ -26,8 +27,6 @@ public sealed class ValidationTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task Change_password_validates_the_new_password()
     {
-        // ChangePasswordCommandValidator only runs since validation moved into the dispatcher: the controller builds
-        // that command itself, so the old automatic model validation never saw it.
         var user = await factory.RegisterAsync("Walt");
 
         var response = await user.Client.PostAsJsonAsync("/api/auth/change-password",
@@ -40,9 +39,10 @@ public sealed class ValidationTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task Malformed_json_gets_the_same_validation_shape()
     {
-        var user = await factory.RegisterManagerAsync("Xena");
+        var user = await factory.RegisterAsync("Xena");
+        var teamId = await TaskFlowApiFactory.CreateTeamAsync(user.Client, "Malformed Team");
 
-        var response = await user.Client.PostAsync("/api/tasks",
+        var response = await user.Client.PostAsync($"/api/teams/{teamId}/tasks",
             new StringContent("{ \"title\": ", Encoding.UTF8, "application/json"));
 
         await ErrorsAsync(response, "One or more validation errors occurred.");

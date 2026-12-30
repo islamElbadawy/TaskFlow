@@ -7,6 +7,7 @@ import { UsersApi } from '../api/users.api';
 import { parseUtcDate } from '../domain/due-date';
 import { NotificationsStore } from '../realtime/notifications.store';
 import { AppStorage } from '../storage/storage';
+import { TeamContextStore } from '../teams/team-context.store';
 import { AuthSessionBridge } from './auth-session';
 
 const STORAGE_KEY = 'tf-session';
@@ -26,6 +27,7 @@ export class AuthStore {
   private readonly storage = inject(AppStorage);
   private readonly bridge = inject(AuthSessionBridge);
   private readonly notifications = inject(NotificationsStore);
+  private readonly teamContext = inject(TeamContextStore);
   private readonly router = inject(Router);
 
   private readonly _user = signal<User | null>(null);
@@ -83,6 +85,13 @@ export class AuthStore {
 
   login(credentials: LoginRequest): Observable<User> {
     return this.authApi.login(credentials).pipe(
+      tap((response) => this.applyLoginResponse(response)),
+      map((response) => response.user),
+    );
+  }
+
+  loginWithGoogle(idToken: string): Observable<User> {
+    return this.authApi.loginWithGoogle(idToken).pipe(
       tap((response) => this.applyLoginResponse(response)),
       map((response) => response.user),
     );
@@ -155,6 +164,7 @@ export class AuthStore {
     this._user.set(null);
     this._expiresAt.set(null);
     this.bridge.setToken(null);
+    this.teamContext.reset();
     this.storage.remove(STORAGE_KEY);
   }
 

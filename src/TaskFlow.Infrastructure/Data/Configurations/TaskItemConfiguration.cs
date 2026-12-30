@@ -4,7 +4,7 @@ using TaskFlow.Domain.Entities;
 
 namespace TaskFlow.Infrastructure.Data.Configurations;
 
-public class TaskItemConfiguration: IEntityTypeConfiguration<TaskItem>
+public class TaskItemConfiguration : IEntityTypeConfiguration<TaskItem>
 {
     public void Configure(EntityTypeBuilder<TaskItem> builder)
     {
@@ -13,7 +13,7 @@ public class TaskItemConfiguration: IEntityTypeConfiguration<TaskItem>
         builder.Property(t => t.Title)
             .IsRequired()
             .HasMaxLength(200);
-        
+
         builder.Property(t => t.Description)
             .IsRequired()
             .HasMaxLength(2000);
@@ -26,13 +26,12 @@ public class TaskItemConfiguration: IEntityTypeConfiguration<TaskItem>
             .HasConversion<string>()
             .HasMaxLength(20);
 
-        // "Tasks assigned to me (by status)" and "tasks I created" are the main access paths.
-        builder.HasIndex(t => new { t.AssignedToUserId, t.Status });
-        builder.HasIndex(t => t.CreatedByUserId);
+        // Team-scoped access paths and board column ordering.
+        builder.HasIndex(t => new { t.TeamId, t.AssignedToUserId, t.Status });
+        builder.HasIndex(t => new { t.TeamId, t.CreatedByUserId });
 
-        // The board reads a column in order and appends to its end (highest position in a status).
         builder.Property(t => t.Position).HasDefaultValue(0);
-        builder.HasIndex(t => new { t.Status, t.Position });
+        builder.HasIndex(t => new { t.TeamId, t.Status, t.Position });
 
         builder.HasMany(t => t.Comments)
             .WithOne(t => t.Task)

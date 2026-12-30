@@ -49,17 +49,17 @@ export function buildTaskHttpParams(query: TaskQueryParams): Record<string, stri
 export class TasksApi {
   private readonly http = inject(HttpClient);
 
-  list(query: TaskQueryParams = {}): Observable<Paginated<TaskListItem>> {
+  list(teamId: string, query: TaskQueryParams = {}): Observable<Paginated<TaskListItem>> {
     const params = new HttpParams({ fromObject: buildTaskHttpParams(query) });
-    return this.http.get<Paginated<TaskListItem>>('/api/tasks', { params });
+    return this.http.get<Paginated<TaskListItem>>(`/api/teams/${teamId}/tasks`, { params });
   }
 
   getById(id: string): Observable<Task> {
     return this.http.get<Task>(`/api/tasks/${id}`);
   }
 
-  create(body: CreateTaskRequest): Observable<Task> {
-    return this.http.post<Task>('/api/tasks', body);
+  create(teamId: string, body: CreateTaskRequest): Observable<Task> {
+    return this.http.post<Task>(`/api/teams/${teamId}/tasks`, body);
   }
 
   update(id: string, body: UpdateTaskRequest): Observable<Task> {

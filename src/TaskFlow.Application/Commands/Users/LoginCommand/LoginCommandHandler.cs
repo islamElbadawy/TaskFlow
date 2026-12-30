@@ -33,7 +33,7 @@ public class LoginCommandHandler : ICommandHandler<LoginCommand, Result<LoginRes
         // Unknown email, wrong password and deactivated account all get the same message,
         // so the response doesn't reveal which accounts exist or are disabled.
         // An unknown email still pays for one hash check, so the response time doesn't reveal it either.
-        if (user == null)
+        if (user == null || string.IsNullOrEmpty(user.PasswordHash))
         {
             _passwordService.VerifyPassword(command.Password, DummyHash);
             return Result<LoginResponse>.Unauthorized("Invalid email or password");
@@ -53,9 +53,10 @@ public class LoginCommandHandler : ICommandHandler<LoginCommand, Result<LoginRes
             LastName: user.LastName,
             FullName: $"{user.FirstName} {user.LastName}",
             Email: user.Email,
-            Role: user.Role.ToString(),
             IsActive: user.IsActive,
-            CreatedAt: user.CreatedAt
+            CreatedAt: user.CreatedAt,
+            HasPassword: user.HasPassword,
+            IsSuperAdmin: user.IsSuperAdmin
         );
 
         var response = new LoginResponse(

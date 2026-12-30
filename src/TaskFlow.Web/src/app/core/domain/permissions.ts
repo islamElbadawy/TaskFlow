@@ -1,56 +1,66 @@
-import { Comment, Task, TaskListItem, User } from '../api/models';
+import { Comment, Task, TaskListItem, TeamMember, TeamRole } from '../api/models';
 
 type TaskLike = Pick<Task | TaskListItem, 'createdById' | 'assignedToId'>;
 
-export function canCreateTask(user: User | null): boolean {
-  if (!user) return false;
-  return user.role === 'Admin' || user.role === 'Manager';
+export function canCreateTask(role: TeamRole | null): boolean {
+  return role === 'Admin' || role === 'Manager';
 }
 
-export function canEditTask(task: TaskLike, user: User | null): boolean {
-  if (!user) return false;
-  if (user.role === 'Admin' || user.role === 'Manager') return true;
-  return task.createdById === user.id;
+export function canManageTeam(role: TeamRole | null): boolean {
+  return role === 'Admin';
 }
 
-export function canMoveTask(task: TaskLike, user: User | null): boolean {
-  if (!user) return false;
-  if (canEditTask(task, user)) return true;
-  return task.assignedToId === user.id;
+export function canFilterByAssignee(role: TeamRole | null): boolean {
+  return role === 'Admin' || role === 'Manager';
 }
 
-export function canDeleteTask(task: TaskLike, user: User | null): boolean {
-  if (!user) return false;
-  return user.role === 'Admin' || task.createdById === user.id;
-}
-
-export function canEditComment(comment: Pick<Comment, 'userId'>, user: User | null): boolean {
-  if (!user) return false;
-  return comment.userId === user.id;
-}
-
-export function canDeleteComment(comment: Pick<Comment, 'userId'>, user: User | null): boolean {
-  if (!user) return false;
-  return user.role === 'Admin' || comment.userId === user.id;
-}
-
-export function isAdmin(user: User | null): boolean {
-  return user?.role === 'Admin';
-}
-
-export function isLastActiveAdmin(target: User, allUsers: readonly User[]): boolean {
-  if (target.role !== 'Admin' || !target.isActive) return false;
-  const activeAdmins = allUsers.filter((u) => u.role === 'Admin' && u.isActive);
-  return activeAdmins.length <= 1;
-}
-
-export function canDeactivateUser(
-  target: User,
-  currentUser: User | null,
-  allUsers: readonly User[],
+export function canEditTask(
+  task: TaskLike,
+  userId: string | null,
+  role: TeamRole | null,
 ): boolean {
-  if (!currentUser || currentUser.role !== 'Admin') return false;
-  if (target.id === currentUser.id) return false;
-  if (target.isActive && isLastActiveAdmin(target, allUsers)) return false;
-  return true;
+  if (!userId || !role) return false;
+  if (role === 'Admin' || role === 'Manager') return true;
+  return task.createdById === userId;
+}
+
+export function canMoveTask(
+  task: TaskLike,
+  userId: string | null,
+  role: TeamRole | null,
+): boolean {
+  if (!userId || !role) return false;
+  if (canEditTask(task, userId, role)) return true;
+  return task.assignedToId === userId;
+}
+
+export function canDeleteTask(
+  task: TaskLike,
+  userId: string | null,
+  role: TeamRole | null,
+): boolean {
+  if (!userId || !role) return false;
+  return role === 'Admin' || task.createdById === userId;
+}
+
+export function canEditComment(comment: Pick<Comment, 'userId'>, userId: string | null): boolean {
+  if (!userId) return false;
+  return comment.userId === userId;
+}
+
+export function canDeleteComment(
+  comment: Pick<Comment, 'userId'>,
+  userId: string | null,
+  role: TeamRole | null,
+): boolean {
+  if (!userId || !role) return false;
+  return role === 'Admin' || comment.userId === userId;
+}
+
+export function isLastActiveTeamAdmin(
+  target: Pick<TeamMember, 'role' | 'isActive'>,
+  members: readonly Pick<TeamMember, 'role' | 'isActive'>[],
+): boolean {
+  if (target.role !== 'Admin' || !target.isActive) return false;
+  return members.filter((m) => m.role === 'Admin' && m.isActive).length <= 1;
 }

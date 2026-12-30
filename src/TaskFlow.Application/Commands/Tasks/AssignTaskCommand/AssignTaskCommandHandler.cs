@@ -8,7 +8,7 @@ using TaskFlow.Domain.Interfaces;
 
 namespace TaskFlow.Application.Commands.Tasks;
 
-/// <summary>Creator, Manager or Admin may (re)assign or unassign a task.</summary>
+/// <summary>Creator, team Manager or team Admin may (re)assign or unassign a task.</summary>
 public class AssignTaskCommandHandler : ICommandHandler<AssignTaskCommand, Result<TaskDto>>
 {
     private readonly IUnitOfWork _unitOfWork;
@@ -25,19 +25,25 @@ public class AssignTaskCommandHandler : ICommandHandler<AssignTaskCommand, Resul
 
     public async Task<Result<TaskDto>> HandleAsync(AssignTaskCommand command, CancellationToken cancellationToken)
     {
-        if (!_currentUserService.TryGetActor(out var actorId, out var actorRole))
+        if (!_currentUserService.TryGetUserId(out var actorId))
             return Result<TaskDto>.Unauthorized(CurrentUserExtensions.NoActorMessage);
 
         var task = await _unitOfWork.TasksItems.GetByIdAsync(command.TaskId, cancellationToken);
         if (task == null)
             return Result<TaskDto>.NotFound("Task not found");
 
-        if (!task.CanBeEditedBy(actorId, actorRole))
-            return Result<TaskDto>.Forbidden("Only the task's creator, a Manager or an Admin can assign this task.");
+        var access = await _unitOfWork.GetTeamAccessAsync(task.TeamId, actorId, cancellationToken);
+        if (access is null)
+            return Result<TaskDto>.Forbidden(TeamAccessExtensions.NotTeamMemberMessage);
+        if (access.Value.IsSuspended)
+            return Result<TaskDto>.Forbidden(TeamAccessExtensions.SuspendedMessage(access.Value.SuspensionReason));
+
+        if (!task.CanBeEditedBy(actorId, access.Value.Role))
+            return Result<TaskDto>.Forbidden("Only the task's creator, a team Manager or a team Admin can assign this task.");
 
         if (command.AssignedToId is { } assigneeId && assigneeId != task.AssignedToUserId)
         {
-            var assigneeError = await _unitOfWork.CheckAssigneeAsync(assigneeId, cancellationToken);
+            var assigneeError = await _unitOfWork.CheckAssigneeAsync(task.TeamId, assigneeId, cancellationToken);
             if (assigneeError != null)
                 return Result<TaskDto>.Validation(assigneeError);
         }
@@ -46,7 +52,7 @@ public class AssignTaskCommandHandler : ICommandHandler<AssignTaskCommand, Resul
         task.AssignTo(command.AssignedToId);
 
         if (task.AssignedToUserId != previousAssigneeId)
-            await _taskNotifications.TaskAssignedAsync(actorId, task.Id, task.Title, task.AssignedToUserId, cancellationToken);
+            await _taskNotifications.TaskAssignedAsync(actorId, task.TeamId, task.Id, task.Title, task.AssignedToUserId, cancellationToken);
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         await _taskNotifications.PublishAsync(cancellationToken);

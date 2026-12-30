@@ -6,5 +6,6 @@ public record NotificationDto(
     string Type,
     bool IsRead,
     Guid? RelatedTaskId,
+    Guid? RelatedTeamId,
     DateTime CreatedAt
 );

@@ -10,6 +10,7 @@ import { StaggerDirective } from '../../shared/motion/stagger.directive';
 import { AppButton } from '../../shared/ui/button';
 import { AppPrefs } from '../../shared/ui/prefs';
 import { AuthBrandPanel } from './components/auth-brand-panel';
+import { GoogleSignInButton } from './components/google-signin-button';
 
 interface LoginModel {
   email: string;
@@ -20,6 +21,7 @@ interface LoginModel {
   selector: 'app-login-page',
   imports: [
     AuthBrandPanel,
+    GoogleSignInButton,
     AppPrefs,
     AppButton,
     FormField,
@@ -146,6 +148,12 @@ interface LoginModel {
             </app-button>
           </div>
 
+          <app-google-signin-button
+            mode="signin"
+            [disabled]="submitting() || cooldown() > 0"
+            (credential)="onGoogleCredential($event)"
+          />
+
           <p class="text-center text-slate mt-6 text-[14px]">
             {{ i18n.t('newHere') }}
             <a routerLink="/register" class="text-flow font-bold hover:underline">
@@ -231,6 +239,38 @@ export class LoginPage implements OnDestroy {
           },
         });
     });
+  }
+
+  protected onGoogleCredential(idToken: string): void {
+    if (this.submitting() || this.cooldown() > 0) return;
+    this.submitting.set(true);
+    this.rawError.set(null);
+
+    this.auth
+      .loginWithGoogle(idToken)
+      .pipe(finalize(() => this.submitting.set(false)))
+      .subscribe({
+        next: () => {
+          const returnUrl = this.route.snapshot.queryParamMap.get('returnUrl');
+          const safeTarget =
+            returnUrl && returnUrl.startsWith('/') && !returnUrl.startsWith('//')
+              ? returnUrl
+              : '/dashboard';
+          void this.router.navigateByUrl(safeTarget);
+        },
+        error: (err: unknown) => {
+          this.shakeTick.update((v) => v + 1);
+          if (err instanceof ApiError && err.status === 429) {
+            this.startCooldown(err.retryAfterSeconds ?? 60);
+          } else {
+            this.rawError.set(
+              err instanceof ApiError && err.detail
+                ? err.detail
+                : this.i18n.t('googleSignInFailed'),
+            );
+          }
+        },
+      });
   }
 
   private startCooldown(seconds: number): void {

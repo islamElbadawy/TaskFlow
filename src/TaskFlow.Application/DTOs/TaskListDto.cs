@@ -3,6 +3,8 @@
 /// <summary>A task as shown in lists: everything except the (potentially long) description.</summary>
 public record TaskListDto(
     Guid Id,
+    Guid TeamId,
+    string TeamName,
     string Title,
     string Status,
     int Position,

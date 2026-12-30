@@ -4,8 +4,9 @@ using TaskFlow.Application.DTOs;
 
 namespace TaskFlow.Application.Commands.Tasks;
 
-public class CreateTaskCommand: ICommand<Result<TaskDto>>
+public class CreateTaskCommand : ICommand<Result<TaskDto>>
 {
+    public Guid TeamId { get; set; }
     public string Title { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
     public string Priority { get; set; } = "Medium";

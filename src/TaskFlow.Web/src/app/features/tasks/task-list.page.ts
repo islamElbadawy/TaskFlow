@@ -11,12 +11,11 @@ import {
   TaskListItem,
   TaskPriority,
   TaskStatus,
-  User,
 } from '../../core/api/models';
 import { buildTaskHttpParams } from '../../core/api/tasks.api';
-import { AuthStore } from '../../core/auth/auth.store';
-import { canCreateTask, isAdmin } from '../../core/domain/permissions';
+import { canCreateTask, canFilterByAssignee } from '../../core/domain/permissions';
 import { TranslationService } from '../../core/i18n/translation.service';
+import { TeamContextStore } from '../../core/teams/team-context.store';
 import { StaggerDirective } from '../../shared/motion/stagger.directive';
 import { TaskHeroService } from '../../shared/motion/task-hero.service';
 import { AppAvatar } from '../../shared/ui/avatar';
@@ -58,7 +57,7 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
       <div class="flex items-center justify-between gap-4 flex-wrap">
         <h1 class="display text-3xl font-extrabold" tabindex="-1">{{ i18n.t('allTasks') }}</h1>
         @if (mayCreate()) {
-          <a routerLink="/tasks/new" appButton>
+          <a [routerLink]="['/teams', teamId(), 'tasks', 'new']" appButton>
             <svg lucidePlus class="size-[18px]" [strokeWidth]="2" aria-hidden="true"></svg>
             <span>{{ i18n.t('newTask') }}</span>
           </a>
@@ -124,7 +123,7 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
           </select>
         </label>
 
-        @if (isAdmin()) {
+        @if (canFilterAssignee()) {
           <label class="relative">
             <span class="sr-only">{{ i18n.t('assignee') }}</span>
             <select
@@ -140,9 +139,9 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
               <option value="unassigned" [selected]="filters().unassigned">
                 {{ i18n.t('unassigned') }}
               </option>
-              @for (u of activeUsers(); track u.id) {
-                <option [value]="u.id" [selected]="filters().assignedToId === u.id">
-                  {{ u.fullName }}
+              @for (m of activeMembers(); track m.userId) {
+                <option [value]="m.userId" [selected]="filters().assignedToId === m.userId">
+                  {{ m.fullName }}
                 </option>
               }
             </select>
@@ -161,9 +160,9 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
             (change)="updateFilter('createdById', selectVal($event))"
           >
             <option value="">{{ i18n.t('createdBy') }}: {{ i18n.t('anyone') }}</option>
-            @for (u of allUsers(); track u.id) {
-              <option [value]="u.id" [selected]="filters().createdById === u.id">
-                {{ u.fullName }}
+            @for (m of allMembers(); track m.userId) {
+              <option [value]="m.userId" [selected]="filters().createdById === m.userId">
+                {{ m.fullName }}
               </option>
             }
           </select>
@@ -247,7 +246,7 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
                             aria-hidden="true"
                           ></span>
                           <a
-                            [routerLink]="['/tasks', item.id]"
+                            [routerLink]="['/teams', item.teamId, 'tasks', item.id]"
                             [state]="{ from: 'tasks' }"
                             class="tf-task-title font-bold hover:underline"
                             (click)="$event.stopPropagation(); markHero($event)"
@@ -285,7 +284,7 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
               @for (item of page.items; track item.id) {
                 <li>
                   <a
-                    [routerLink]="['/tasks', item.id]"
+                    [routerLink]="['/teams', item.teamId, 'tasks', item.id]"
                     [state]="{ from: 'tasks' }"
                     class="tf-transition tf-lift block bg-panel border border-line rounded-xl relative ps-4 pe-3 py-3"
                     (click)="markHero($event)"
@@ -325,13 +324,16 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
 })
 export class TaskListPage {
   protected readonly i18n = inject(TranslationService);
-  private readonly auth = inject(AuthStore);
+  private readonly teamContext = inject(TeamContextStore);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly hero = inject(TaskHeroService);
 
-  protected readonly isAdmin = computed(() => isAdmin(this.auth.user()));
-  protected readonly mayCreate = computed(() => canCreateTask(this.auth.user()));
+  protected readonly teamId = this.teamContext.activeTeamId;
+  protected readonly canFilterAssignee = computed(() =>
+    canFilterByAssignee(this.teamContext.myRole()),
+  );
+  protected readonly mayCreate = computed(() => canCreateTask(this.teamContext.myRole()));
   protected readonly statuses = TASK_STATUSES;
   protected readonly priorities = TASK_PRIORITIES;
 
@@ -376,14 +378,17 @@ export class TaskListPage {
     );
   });
 
-  protected readonly tasks = httpResource<Paginated<TaskListItem>>(() => ({
-    url: '/api/tasks',
-    params: buildTaskHttpParams(this.filters()),
-  }));
+  protected readonly tasks = httpResource<Paginated<TaskListItem>>(() => {
+    const id = this.teamId();
+    if (!id) return undefined;
+    return {
+      url: `/api/teams/${id}/tasks`,
+      params: buildTaskHttpParams(this.filters()),
+    };
+  });
 
-  private readonly usersResource = httpResource<User[]>(() => '/api/users');
-  protected readonly allUsers = computed(() => this.usersResource.value() ?? []);
-  protected readonly activeUsers = computed(() => this.allUsers().filter((u) => u.isActive));
+  protected readonly allMembers = this.teamContext.members;
+  protected readonly activeMembers = this.teamContext.activeMembers;
 
   protected priorityBar(priority: TaskPriority): string {
     return PRIORITY_BAR[priority];
@@ -470,7 +475,9 @@ export class TaskListPage {
   protected openTask(id: string, event: Event): void {
     const titleEl = (event.currentTarget as HTMLElement).querySelector<HTMLElement>('.tf-task-title');
     this.hero.markSource(titleEl);
-    void this.router.navigate(['/tasks', id], { state: { from: 'tasks' } });
+    const tid = this.teamId();
+    if (!tid) return;
+    void this.router.navigate(['/teams', tid, 'tasks', id], { state: { from: 'tasks' } });
   }
 
   protected markHero(event: Event): void {
@@ -480,6 +487,8 @@ export class TaskListPage {
   }
 
   protected goToNewTask(): void {
-    void this.router.navigate(['/tasks/new']);
+    const tid = this.teamId();
+    if (!tid) return;
+    void this.router.navigate(['/teams', tid, 'tasks', 'new']);
   }
 }

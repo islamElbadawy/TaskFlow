@@ -1,7 +1,6 @@
 ﻿using TaskFlow.Application.Common.Interfaces;
 using TaskFlow.Application.Common.Results;
 using TaskFlow.Application.DTOs;
-using TaskFlow.Domain.Enums;
 using TaskFlow.Domain.Interfaces;
 
 namespace TaskFlow.Application.Commands.Users.UpdateUserCommand;
@@ -49,9 +48,10 @@ public class UpdateUserCommandHandler : ICommandHandler<UpdateUserCommand,Result
             LastName: user.LastName,
             FullName: $"{user.FirstName} {user.LastName}",
             Email: user.Email,
-            Role: user.Role.ToString(),
             IsActive: user.IsActive,
-            CreatedAt: user.CreatedAt
+            CreatedAt: user.CreatedAt,
+            HasPassword: user.HasPassword,
+            IsSuperAdmin: user.IsSuperAdmin
         );
 
         return Result<UserDto>.Success(userDto);

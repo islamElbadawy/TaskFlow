@@ -31,6 +31,14 @@ public static class DependencyInjection
 
         // Services
         services.AddScoped<IPasswordService, PasswordService>();
+        services.AddOptions<GoogleAuthSettings>()
+            .BindConfiguration(GoogleAuthSettings.SectionName)
+            .PostConfigure(options =>
+            {
+                if (string.IsNullOrWhiteSpace(options.ClientId))
+                    options.ClientId = configuration["GOOGLE_CLIENT_ID"] ?? string.Empty;
+            });
+        services.AddScoped<IGoogleTokenValidator, GoogleTokenValidator>();
         services.AddScoped<Data.Seeding.DataSeeder>();
         services.AddScoped<TaskFlow.Application.Common.Interfaces.INotificationService, NotificationService>();
         services.AddHttpContextAccessor();

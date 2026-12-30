@@ -24,6 +24,12 @@ public class DataSeeder
         public static readonly Guid Inactive = Guid.Parse("55555555-5555-5555-5555-555555555555");
     }
 
+    public static class TeamIds
+    {
+        public static readonly Guid CorePlatform = Guid.Parse("10000000-0000-0000-0000-000000000001");
+        public static readonly Guid MobileApp = Guid.Parse("20000000-0000-0000-0000-000000000002");
+    }
+
     public static class TaskIds
     {
         public static readonly Guid SetupProject = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
@@ -51,14 +57,14 @@ public class DataSeeder
         DateTime DaysAgo(double days) => now.AddDays(-days);
         DateTime DaysFromNow(double days) => now.AddDays(days);
 
-        // ---- Users (all share DefaultPassword) ----
+        // ---- Users (all share DefaultPassword; no global roles) ----
         var users = new[]
         {
-            NewUser(UserIds.Admin, "Admin", "User", "admin@taskflow.dev", UserRole.Admin, createdAt: DaysAgo(60)),
-            NewUser(UserIds.Manager, "Manager", "User", "manager@taskflow.dev", UserRole.Manager, createdAt: DaysAgo(45)),
-            NewUser(UserIds.User, "Regular", "User", "user@taskflow.dev", UserRole.User, createdAt: DaysAgo(30)),
-            NewUser(UserIds.User2, "Sam", "Taylor", "user2@taskflow.dev", UserRole.User, createdAt: DaysAgo(14)),
-            NewUser(UserIds.Inactive, "Inactive", "User", "inactive@taskflow.dev", UserRole.User, createdAt: DaysAgo(90),
+            NewUser(UserIds.Admin, "Admin", "User", "admin@taskflow.dev", createdAt: DaysAgo(60), isSuperAdmin: true),
+            NewUser(UserIds.Manager, "Manager", "User", "manager@taskflow.dev", createdAt: DaysAgo(45)),
+            NewUser(UserIds.User, "Regular", "User", "user@taskflow.dev", createdAt: DaysAgo(30)),
+            NewUser(UserIds.User2, "Sam", "Taylor", "user2@taskflow.dev", createdAt: DaysAgo(14)),
+            NewUser(UserIds.Inactive, "Inactive", "User", "inactive@taskflow.dev", createdAt: DaysAgo(90),
                 isActive: false, updatedAt: DaysAgo(20)),
         };
 
@@ -69,43 +75,103 @@ public class DataSeeder
         {
             if (existingUserIds.Contains(id)) continue;
             var user = build();
-            // Someone registered this email by hand: keep theirs, skip the seed account (email is unique).
             if (existingEmails.Contains(user.Email)) continue;
             await _unitOfWork.Users.AddAsync(user, cancellationToken);
             existingUserIds.Add(id);
         }
 
-        // ---- Tasks: every status and priority, overdue, due soon, no due date, unassigned ----
+        // Ensure the default seeded admin account is promoted to Super Admin on existing dev DBs if none exists yet.
+        var hasSuperAdmin = await _unitOfWork.Users.AnyAsync(u => u.IsSuperAdmin, cancellationToken);
+        if (!hasSuperAdmin)
+        {
+            var defaultAdmin = await _unitOfWork.Users.GetByIdAsync(UserIds.Admin, cancellationToken);
+            if (defaultAdmin is not null)
+                defaultAdmin.IsSuperAdmin = true;
+        }
+
+        // ---- Teams ----
+        var teams = new[]
+        {
+            Stamp(new Team
+            {
+                Id = TeamIds.CorePlatform,
+                Name = "Core Platform",
+                Description = "Backend services, database migrations, CI/CD and infrastructure.",
+                CreatedByUserId = existingUserIds.Contains(UserIds.Admin) ? UserIds.Admin : null
+            }, DaysAgo(60), null),
+            Stamp(new Team
+            {
+                Id = TeamIds.MobileApp,
+                Name = "Mobile App",
+                Description = "Product design, sprint backlog and mobile experience.",
+                CreatedByUserId = existingUserIds.Contains(UserIds.Manager) ? UserIds.Manager : null
+            }, DaysAgo(35), null),
+        };
+
+        var existingTeamIds = (await _unitOfWork.Teams.ListAsync(null, t => t.Id, cancellationToken)).ToHashSet();
+        foreach (var team in teams)
+        {
+            if (existingTeamIds.Contains(team.Id)) continue;
+            await _unitOfWork.Teams.AddAsync(team, cancellationToken);
+            existingTeamIds.Add(team.Id);
+        }
+
+        // ---- Team Memberships (per-team roles) ----
+        var memberships = new[]
+        {
+            NewMember("10000000-0000-0000-0001-000000000001", TeamIds.CorePlatform, UserIds.Admin, TeamRole.Admin, DaysAgo(60)),
+            NewMember("10000000-0000-0000-0001-000000000002", TeamIds.CorePlatform, UserIds.Manager, TeamRole.Manager, DaysAgo(45)),
+            NewMember("10000000-0000-0000-0001-000000000003", TeamIds.CorePlatform, UserIds.User, TeamRole.Member, DaysAgo(30)),
+            NewMember("10000000-0000-0000-0001-000000000004", TeamIds.CorePlatform, UserIds.User2, TeamRole.Member, DaysAgo(14)),
+            NewMember("10000000-0000-0000-0001-000000000005", TeamIds.CorePlatform, UserIds.Inactive, TeamRole.Member, DaysAgo(90)),
+
+            NewMember("20000000-0000-0000-0002-000000000001", TeamIds.MobileApp, UserIds.Manager, TeamRole.Admin, DaysAgo(35)),
+            NewMember("20000000-0000-0000-0002-000000000002", TeamIds.MobileApp, UserIds.User, TeamRole.Manager, DaysAgo(25)),
+            NewMember("20000000-0000-0000-0002-000000000003", TeamIds.MobileApp, UserIds.User2, TeamRole.Member, DaysAgo(12)),
+        };
+
+        var existingMembers = await _unitOfWork.TeamMembers.ListAsync(null, m => new { m.TeamId, m.UserId }, cancellationToken);
+        var existingMemberKeys = existingMembers.Select(m => (m.TeamId, m.UserId)).ToHashSet();
+        foreach (var member in memberships)
+        {
+            if (existingMemberKeys.Contains((member.TeamId, member.UserId))) continue;
+            if (!existingTeamIds.Contains(member.TeamId) || !existingUserIds.Contains(member.UserId)) continue;
+            await _unitOfWork.TeamMembers.AddAsync(member, cancellationToken);
+            existingMemberKeys.Add((member.TeamId, member.UserId));
+        }
+
+        // ---- Tasks across both teams ----
         var tasks = new[]
         {
-            NewTask(TaskIds.SetupProject, "Setup project", "Initial project setup: solution, layers and CI skeleton.",
+            NewTask(TaskIds.SetupProject, TeamIds.CorePlatform, "Setup project", "Initial project setup: solution, layers and CI skeleton.",
                 TaskItemStatus.Done, TaskPriority.High, createdBy: UserIds.Admin, assignedTo: UserIds.Manager,
                 due: DaysAgo(35), createdAt: DaysAgo(40), updatedAt: DaysAgo(35)),
-            NewTask(TaskIds.WriteDocs, "Write docs", "Add README and docs, including the seed accounts table.",
+            NewTask(TaskIds.WriteDocs, TeamIds.CorePlatform, "Write docs", "Add README and docs, including the seed accounts table.",
                 TaskItemStatus.InProgress, TaskPriority.Medium, createdBy: UserIds.Manager, assignedTo: UserIds.User,
                 due: DaysFromNow(3), createdAt: DaysAgo(20), updatedAt: DaysAgo(3)),
-            NewTask(TaskIds.FixPasswordReset, "Fix password reset email", "Reset emails are not delivered in staging.",
+            NewTask(TaskIds.FixPasswordReset, TeamIds.CorePlatform, "Fix password reset email", "Reset emails are not delivered in staging.",
                 TaskItemStatus.Todo, TaskPriority.High, createdBy: UserIds.Manager, assignedTo: UserIds.User,
                 due: DaysAgo(2), createdAt: DaysAgo(10)),
-            NewTask(TaskIds.DesignNotifications, "Design notifications panel", "Sketch the in-app notifications dropdown.",
-                TaskItemStatus.Todo, TaskPriority.Low, createdBy: UserIds.Manager, assignedTo: UserIds.User2,
-                due: null, createdAt: DaysAgo(7)),
-            NewTask(TaskIds.SetupCi, "Set up CI pipeline", "Build and test on every pull request.",
+            NewTask(TaskIds.SetupCi, TeamIds.CorePlatform, "Set up CI pipeline", "Build and test on every pull request.",
                 TaskItemStatus.Todo, TaskPriority.Medium, createdBy: UserIds.Admin, assignedTo: null,
                 due: DaysFromNow(14), createdAt: DaysAgo(5)),
-            NewTask(TaskIds.ReviewBacklog, "Review sprint backlog", "Groom and estimate the backlog before planning.",
-                TaskItemStatus.InProgress, TaskPriority.Medium, createdBy: UserIds.User, assignedTo: UserIds.Manager,
-                due: DaysFromNow(1), createdAt: DaysAgo(3), updatedAt: DaysAgo(1)),
-            NewTask(TaskIds.MigrateToPostgres, "Migrate database to PostgreSQL", "Switch EF Core to Npgsql and add migrations.",
+            NewTask(TaskIds.MigrateToPostgres, TeamIds.CorePlatform, "Migrate database to PostgreSQL", "Switch EF Core to Npgsql and add migrations.",
                 TaskItemStatus.InProgress, TaskPriority.High, createdBy: UserIds.Admin, assignedTo: UserIds.Admin,
                 due: DaysFromNow(7), createdAt: DaysAgo(2)),
-            NewTask(TaskIds.ArchiveReports, "Archive old reports", "Move last year's reports to cold storage.",
+            NewTask(TaskIds.ArchiveReports, TeamIds.CorePlatform, "Archive old reports", "Move last year's reports to cold storage.",
                 TaskItemStatus.Done, TaskPriority.Low, createdBy: UserIds.Manager, assignedTo: UserIds.Inactive,
                 due: DaysAgo(30), createdAt: DaysAgo(60), updatedAt: DaysAgo(25)),
+
+            NewTask(TaskIds.DesignNotifications, TeamIds.MobileApp, "Design notifications panel", "Sketch the in-app notifications dropdown.",
+                TaskItemStatus.Todo, TaskPriority.Low, createdBy: UserIds.Manager, assignedTo: UserIds.User2,
+                due: null, createdAt: DaysAgo(7)),
+            NewTask(TaskIds.ReviewBacklog, TeamIds.MobileApp, "Review sprint backlog", "Groom and estimate the backlog before planning.",
+                TaskItemStatus.InProgress, TaskPriority.Medium, createdBy: UserIds.User, assignedTo: UserIds.Manager,
+                due: DaysFromNow(1), createdAt: DaysAgo(3), updatedAt: DaysAgo(1)),
         };
-        // Board order, numbered like the AddTaskPosition backfill: per status, soonest due date first (none last),
-        // then oldest first.
-        foreach (var column in tasks.GroupBy(t => t.Status))
+
+        // Board order is strictly per (TeamId, Status).
+        foreach (var column in tasks.GroupBy(t => (t.TeamId, t.Status)))
         {
             var position = 0;
             foreach (var task in column.OrderBy(t => t.DueDate is null).ThenBy(t => t.DueDate).ThenBy(t => t.CreatedAt))
@@ -116,7 +182,7 @@ public class DataSeeder
         foreach (var task in tasks)
         {
             if (existingTaskIds.Contains(task.Id)) continue;
-            if (!existingUserIds.Contains(task.CreatedByUserId)) continue;
+            if (!existingTeamIds.Contains(task.TeamId) || !existingUserIds.Contains(task.CreatedByUserId)) continue;
             if (task.AssignedToUserId is { } assignee && !existingUserIds.Contains(assignee)) continue;
             await _unitOfWork.TasksItems.AddAsync(task, cancellationToken);
             existingTaskIds.Add(task.Id);
@@ -146,21 +212,21 @@ public class DataSeeder
             await _unitOfWork.Comments.AddAsync(comment, cancellationToken);
         }
 
-        // ---- Notifications: every type, read and unread ----
+        // ---- Notifications ----
         var notifications = new[]
         {
             NewNotification("e0000000-0000-0000-0000-000000000001", UserIds.User, NotificationType.TaskAssigned,
-                "Manager User assigned you \"Fix password reset email\"", TaskIds.FixPasswordReset, isRead: false, DaysAgo(10)),
+                "Manager User assigned you \"Fix password reset email\"", TaskIds.FixPasswordReset, TeamIds.CorePlatform, isRead: false, DaysAgo(10)),
             NewNotification("e0000000-0000-0000-0000-000000000002", UserIds.Manager, NotificationType.CommentAdded,
-                "Regular User commented on \"Write docs\"", TaskIds.WriteDocs, isRead: true, DaysAgo(5)),
+                "Regular User commented on \"Write docs\"", TaskIds.WriteDocs, TeamIds.CorePlatform, isRead: true, DaysAgo(5)),
             NewNotification("e0000000-0000-0000-0000-000000000003", UserIds.Admin, NotificationType.TaskCompleted,
-                "\"Setup project\" was marked as done", TaskIds.SetupProject, isRead: true, DaysAgo(35)),
+                "\"Setup project\" was marked as done", TaskIds.SetupProject, TeamIds.CorePlatform, isRead: true, DaysAgo(35)),
             NewNotification("e0000000-0000-0000-0000-000000000004", UserIds.User, NotificationType.DeadlineApproaching,
-                "\"Write docs\" is due in 3 days", TaskIds.WriteDocs, isRead: false, now.AddHours(-1)),
+                "\"Write docs\" is due in 3 days", TaskIds.WriteDocs, TeamIds.CorePlatform, isRead: false, now.AddHours(-1)),
             NewNotification("e0000000-0000-0000-0000-000000000005", UserIds.User2, NotificationType.TaskAssigned,
-                "Manager User assigned you \"Design notifications panel\"", TaskIds.DesignNotifications, isRead: false, DaysAgo(7)),
+                "Manager User assigned you \"Design notifications panel\"", TaskIds.DesignNotifications, TeamIds.MobileApp, isRead: false, DaysAgo(7)),
             NewNotification("e0000000-0000-0000-0000-000000000006", UserIds.User, NotificationType.TaskUpdated,
-                "Manager User changed the due date of \"Write docs\"", TaskIds.WriteDocs, isRead: true, DaysAgo(3)),
+                "Manager User changed the due date of \"Write docs\"", TaskIds.WriteDocs, TeamIds.CorePlatform, isRead: true, DaysAgo(3)),
         };
         var existingNotificationIds =
             (await _unitOfWork.Notifications.ListAsync(null, n => n.Id, cancellationToken)).ToHashSet();
@@ -174,9 +240,8 @@ public class DataSeeder
         await _unitOfWork.SaveChangesAsync(cancellationToken);
     }
 
-    // Users are built lazily so the (slow, by design) BCrypt hash runs only for accounts actually inserted.
     private (Guid Id, Func<User> Build) NewUser(Guid id, string firstName, string lastName, string email,
-        UserRole role, DateTime createdAt, bool isActive = true, DateTime? updatedAt = null) =>
+        DateTime createdAt, bool isActive = true, DateTime? updatedAt = null, bool isSuperAdmin = false) =>
         (id, () => Stamp(new User
         {
             Id = id,
@@ -184,16 +249,26 @@ public class DataSeeder
             LastName = lastName,
             Email = email,
             PasswordHash = _passwordService.HashPassword(DefaultPassword),
-            Role = role,
-            IsActive = isActive
+            IsActive = isActive,
+            IsSuperAdmin = isSuperAdmin
         }, createdAt, updatedAt));
 
-    private static TaskItem NewTask(Guid id, string title, string description, TaskItemStatus status,
+    private static TeamMember NewMember(string id, Guid teamId, Guid userId, TeamRole role, DateTime createdAt) =>
+        Stamp(new TeamMember
+        {
+            Id = Guid.Parse(id),
+            TeamId = teamId,
+            UserId = userId,
+            Role = role
+        }, createdAt, null);
+
+    private static TaskItem NewTask(Guid id, Guid teamId, string title, string description, TaskItemStatus status,
         TaskPriority priority, Guid createdBy, Guid? assignedTo, DateTime? due, DateTime createdAt,
         DateTime? updatedAt = null) =>
         Stamp(new TaskItem
         {
             Id = id,
+            TeamId = teamId,
             Title = title,
             Description = description,
             Status = status,
@@ -207,7 +282,7 @@ public class DataSeeder
         Stamp(new Comment { Id = Guid.Parse(id), TaskId = taskId, UserId = userId, Content = content }, createdAt, null);
 
     private static Notification NewNotification(string id, Guid userId, NotificationType type, string message,
-        Guid? relatedTaskId, bool isRead, DateTime createdAt) =>
+        Guid? relatedTaskId, Guid? relatedTeamId, bool isRead, DateTime createdAt) =>
         Stamp(new Notification
         {
             Id = Guid.Parse(id),
@@ -215,6 +290,7 @@ public class DataSeeder
             Type = type,
             Message = message,
             RelatedTaskId = relatedTaskId,
+            RelatedTeamId = relatedTeamId,
             IsRead = isRead
         }, createdAt, null);
 

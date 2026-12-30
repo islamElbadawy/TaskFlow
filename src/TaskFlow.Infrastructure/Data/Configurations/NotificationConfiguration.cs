@@ -31,5 +31,11 @@ public class NotificationConfiguration: IEntityTypeConfiguration<Notification>
             .WithMany()
             .HasForeignKey(n => n.RelatedTaskId)
             .OnDelete(DeleteBehavior.SetNull);
+
+        // Deleting a team keeps its notifications (history) but clears the link to it.
+        builder.HasOne<Team>()
+            .WithMany()
+            .HasForeignKey(n => n.RelatedTeamId)
+            .OnDelete(DeleteBehavior.SetNull);
     }
 }

@@ -50,7 +50,7 @@ public class NotificationService : INotificationService
     }
 
     public async Task StageAsync(Guid userId, NotificationType type, string message, Guid? relatedTaskId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, Guid? relatedTeamId = null, bool sendEmail = false)
     {
         var now = DateTime.UtcNow;
         var notification = new Notification
@@ -60,6 +60,7 @@ public class NotificationService : INotificationService
             Type = type,
             IsRead = false,
             RelatedTaskId = relatedTaskId,
+            RelatedTeamId = relatedTeamId,
             CreatedAt = now
         };
 
@@ -81,7 +82,7 @@ public class NotificationService : INotificationService
         await _unitOfWork.OutboxMessages.AddAsync(pushOutbox, cancellationToken);
 
         OutboxMessage? emailOutbox = null;
-        if (NotificationEmails.IsEmailed(type))
+        if (sendEmail || NotificationEmails.IsEmailed(type))
         {
             var recipient = await _unitOfWork.Users.GetByIdAsync(userId, cancellationToken);
             if (recipient is { IsActive: true })
@@ -186,9 +187,10 @@ public class NotificationService : INotificationService
         }
     }
 
-    public async Task CreateNotificationAsync(Guid userId, string message, NotificationType type, Guid? relatedTaskId = null, CancellationToken cancellationToken = default)
+    public async Task CreateNotificationAsync(Guid userId, string message, NotificationType type,
+        Guid? relatedTaskId = null, CancellationToken cancellationToken = default, Guid? relatedTeamId = null)
     {
-        await StageAsync(userId, type, message, relatedTaskId, cancellationToken);
+        await StageAsync(userId, type, message, relatedTaskId, cancellationToken, relatedTeamId);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         await PublishStagedAsync(cancellationToken);
     }

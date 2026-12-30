@@ -12,9 +12,10 @@ public static class NotificationProjections
         n.Type.ToString(),
         n.IsRead,
         n.RelatedTaskId,
+        n.RelatedTeamId,
         n.CreatedAt);
 
     /// <summary>In-memory mapping, for entities that are already loaded (e.g. right after a save).</summary>
     public static NotificationDto ToDtoFromEntity(Notification n) =>
-        new(n.Id, n.Message, n.Type.ToString(), n.IsRead, n.RelatedTaskId, n.CreatedAt);
+        new(n.Id, n.Message, n.Type.ToString(), n.IsRead, n.RelatedTaskId, n.RelatedTeamId, n.CreatedAt);
 }

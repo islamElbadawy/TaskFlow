@@ -1,14 +1,17 @@
-﻿using TaskFlow.Application.Common.Interfaces;
+﻿using TaskFlow.Application.Common;
+using TaskFlow.Application.Common.Interfaces;
 using TaskFlow.Application.Common.Results;
+using TaskFlow.Domain.Enums;
 using TaskFlow.Domain.Interfaces;
 
 namespace TaskFlow.Application.Commands.Users.DeleteUserCommand;
 
 public class DeleteUserCommandHandler : ICommandHandler<DeleteUserCommand, Result<bool>>
 {
-    public const string LastActiveAdminMessage = "Cannot delete the last active Admin";
+    public const string LastActiveTeamAdminMessage =
+        "Cannot delete account while you are the last active Admin of a team";
 
-    private IUnitOfWork _unitOfWork;
+    private readonly IUnitOfWork _unitOfWork;
 
     public DeleteUserCommandHandler(IUnitOfWork unitOfWork)
     {
@@ -18,20 +21,25 @@ public class DeleteUserCommandHandler : ICommandHandler<DeleteUserCommand, Resul
     public async Task<Result<bool>> HandleAsync(DeleteUserCommand command, CancellationToken cancellationToken)
     {
         var user = await _unitOfWork.Users.GetByIdAsync(command.UserId, cancellationToken);
-
         if (user == null)
             return Result<bool>.NotFound("User not found");
 
-        if (await _unitOfWork.Users.IsLastActiveAdminAsync(user, cancellationToken))
-            return Result<bool>.Conflict(LastActiveAdminMessage);
+        var adminTeamIds = await _unitOfWork.TeamMembers.ListAsync(
+            m => m.UserId == command.UserId && m.Role == TeamRole.Admin,
+            m => m.TeamId,
+            cancellationToken);
 
-        // Check if user has created tasks
+        foreach (var teamId in adminTeamIds)
+        {
+            if (await _unitOfWork.IsLastActiveTeamAdminAsync(teamId, command.UserId, cancellationToken))
+                return Result<bool>.Conflict(LastActiveTeamAdminMessage);
+        }
+
         var hasCreatedTasks = await _unitOfWork.TasksItems
             .AnyAsync(t => t.CreatedByUserId == command.UserId, cancellationToken);
 
         if (hasCreatedTasks)
             return Result<bool>.Conflict("Cannot delete user with created tasks");
-
 
         await _unitOfWork.Users.DeleteAsync(user, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);

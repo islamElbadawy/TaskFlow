@@ -14,7 +14,7 @@ namespace TaskFlow.Application.Common.Reminders;
 /// created at or after <c>due date - window</c>, the earliest moment a reminder for that due date can exist. So running
 /// again sends nothing new, but moving the due date out of the window and back (or reassigning the task) does.
 /// </para>
-/// Called by the background job (Infrastructure DeadlineReminderWorker) and by POST /api/reminders/run. Scoped.
+/// Called by the background job (Infrastructure DeadlineReminderWorker). Scoped.
 /// </summary>
 public sealed class DeadlineReminderService
 {
@@ -56,8 +56,9 @@ public sealed class DeadlineReminderService
         var candidates = await _unitOfWork.TasksItems.ListAsync(
             t => t.DueDate != null && t.DueDate > now && t.DueDate <= until
                  && t.Status != TaskItemStatus.Done
+                 && !t.Team.IsSuspended
                  && t.AssignedToUserId != null && t.AssignedTo!.IsActive,
-            t => new { t.Id, t.Title, DueDate = t.DueDate!.Value, AssigneeId = t.AssignedToUserId!.Value },
+            t => new { t.Id, t.TeamId, t.Title, DueDate = t.DueDate!.Value, AssigneeId = t.AssignedToUserId!.Value },
             cancellationToken);
         if (candidates.Count == 0)
             return [];
@@ -79,7 +80,7 @@ public sealed class DeadlineReminderService
 
         foreach (var task in toRemind)
             await _notificationService.StageAsync(task.AssigneeId, NotificationType.DeadlineApproaching,
-                $"\"{task.Title}\" is due {DueIn(task.DueDate - now)}", task.Id, cancellationToken);
+                $"\"{task.Title}\" is due {DueIn(task.DueDate - now)}", task.Id, cancellationToken, task.TeamId);
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         await _notificationService.PublishStagedAsync(cancellationToken);

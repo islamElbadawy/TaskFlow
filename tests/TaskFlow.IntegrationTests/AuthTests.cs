@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using TaskFlow.Infrastructure.Data.Context;
+using TaskFlow.Infrastructure.Data.Seeding;
 using TaskFlow.IntegrationTests.Infrastructure;
 
 namespace TaskFlow.IntegrationTests;
@@ -21,22 +22,21 @@ public sealed class AuthTests(TaskFlowApiFactory factory)
     }
 
     [Theory]
-    [InlineData(SeedUsers.Admin, "Admin")]
-    [InlineData(SeedUsers.Manager, "Manager")]
-    [InlineData(SeedUsers.User, "User")]
-    public async Task Login_returns_a_token_and_the_role(string email, string role)
+    [InlineData(SeedUsers.Admin)]
+    [InlineData(SeedUsers.Manager)]
+    [InlineData(SeedUsers.User)]
+    public async Task Login_returns_a_token_and_user_without_global_role(string email)
     {
         var client = factory.CreateAnonymousClient();
 
         var response = await client.PostAsJsonAsync("/api/auth/login",
-            new { email, password = TaskFlow.Infrastructure.Data.Seeding.DataSeeder.DefaultPassword });
+            new { email, password = DataSeeder.DefaultPassword });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<ApiResult<LoginData>>();
         Assert.True(body!.IsSuccess);
         Assert.False(string.IsNullOrEmpty(body.Data!.Token));
         Assert.Equal(email, body.Data.User.Email);
-        Assert.Equal(role, body.Data.User.Role);
     }
 
     [Fact]
@@ -45,7 +45,7 @@ public sealed class AuthTests(TaskFlowApiFactory factory)
         var client = factory.CreateAnonymousClient();
 
         var response = await client.PostAsJsonAsync("/api/auth/login",
-            new { email = SeedUsers.Inactive, password = TaskFlow.Infrastructure.Data.Seeding.DataSeeder.DefaultPassword });
+            new { email = SeedUsers.Inactive, password = DataSeeder.DefaultPassword });
 
         await response.ShouldBeProblemAsync(HttpStatusCode.Unauthorized, "Unauthorized", "Invalid email or password");
     }

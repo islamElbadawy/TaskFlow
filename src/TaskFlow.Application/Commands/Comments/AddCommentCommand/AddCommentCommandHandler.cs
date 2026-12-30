@@ -10,7 +10,7 @@ using TaskFlow.Domain.Interfaces;
 
 namespace TaskFlow.Application.Commands.Comments;
 
-/// <summary>Admins, the task's creator, or its assignee may comment on a task.</summary>
+/// <summary>Team Managers/Admins, the task's creator, or its assignee may comment on a task.</summary>
 public class AddCommentCommandHandler : ICommandHandler<AddCommentCommand, Result<CommentDto>>
 {
     private readonly IUnitOfWork _unitOfWork;
@@ -27,25 +27,32 @@ public class AddCommentCommandHandler : ICommandHandler<AddCommentCommand, Resul
 
     public async Task<Result<CommentDto>> HandleAsync(AddCommentCommand command, CancellationToken cancellationToken)
     {
-        if (!_currentUserService.TryGetActor(out var actorId, out var actorRole))
+        if (!_currentUserService.TryGetUserId(out var actorId))
             return Result<CommentDto>.Unauthorized(CurrentUserExtensions.NoActorMessage);
 
         var taskId = command.TaskId;
-        // Only what the notifications need, not the whole task.
         var task = (await _unitOfWork.TasksItems.ListAsync(t => t.Id == taskId,
-            t => new { t.Title, t.CreatedByUserId, t.AssignedToUserId }, cancellationToken)).SingleOrDefault();
+            t => new { t.TeamId, t.Title, t.CreatedByUserId, t.AssignedToUserId }, cancellationToken)).SingleOrDefault();
         if (task == null)
             return Result<CommentDto>.NotFound("Task not found");
 
-        if (actorRole != UserRole.Admin && task.CreatedByUserId != actorId && task.AssignedToUserId != actorId)
-            return Result<CommentDto>.Forbidden("Only Admins, the task's creator, or its assignee can comment on this task.");
+        var access = await _unitOfWork.GetTeamAccessAsync(task.TeamId, actorId, cancellationToken);
+        if (access is null)
+            return Result<CommentDto>.Forbidden(TeamAccessExtensions.NotTeamMemberMessage);
+        if (access.Value.IsSuspended)
+            return Result<CommentDto>.Forbidden(TeamAccessExtensions.SuspendedMessage(access.Value.SuspensionReason));
+
+        if (access.Value.Role is not (TeamRole.Admin or TeamRole.Manager) &&
+            task.CreatedByUserId != actorId && task.AssignedToUserId != actorId)
+            return Result<CommentDto>.Forbidden(
+                "Only team Managers, Admins, the task's creator, or its assignee can comment on this task.");
 
         var comment = new Comment { TaskId = taskId, UserId = actorId };
         comment.Edit(command.Content);
 
         await _unitOfWork.Comments.AddAsync(comment, cancellationToken);
-        await _taskNotifications.CommentAddedAsync(actorId, taskId, task.Title, task.CreatedByUserId, task.AssignedToUserId,
-            cancellationToken);
+        await _taskNotifications.CommentAddedAsync(actorId, task.TeamId, taskId, task.Title, task.CreatedByUserId,
+            task.AssignedToUserId, cancellationToken);
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         await _taskNotifications.PublishAsync(cancellationToken);

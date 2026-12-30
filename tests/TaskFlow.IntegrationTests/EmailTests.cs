@@ -11,11 +11,13 @@ public sealed class EmailTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task Assigning_a_task_emails_the_assignee_with_text_and_encoded_html()
     {
-        var creator = await factory.RegisterManagerAsync("Ally");
+        var creator = await factory.RegisterAsync("Ally");
         var assignee = await factory.RegisterAsync("Ben");
+        var teamId = await TaskFlowApiFactory.CreateTeamAsync(creator.Client, "Email Team A");
+        await TaskFlowApiFactory.AddTeamMemberAsync(creator.Client, teamId, assignee.Email);
         const string title = "Test: <b>bold</b> & \"quoted\"";
 
-        await CreateTaskAsync(creator, title, assignee.Id);
+        await CreateTaskAsync(creator, teamId, title, assignee.Id);
 
         var email = Assert.Single(factory.Emails.SentTo(assignee.Email));
         Assert.Equal($"New task: {title}", email.Subject);
@@ -30,18 +32,18 @@ public sealed class EmailTests(TaskFlowApiFactory factory)
     [Fact]
     public async Task Only_assignments_send_email_not_updates_comments_or_self_assignment()
     {
-        var creator = await factory.RegisterManagerAsync("Cleo");
+        var creator = await factory.RegisterAsync("Cleo");
         var assignee = await factory.RegisterAsync("Dex");
+        var teamId = await TaskFlowApiFactory.CreateTeamAsync(creator.Client, "Email Team B");
+        await TaskFlowApiFactory.AddTeamMemberAsync(creator.Client, teamId, assignee.Email);
 
-        // Assigning yourself: no notification, so no email.
-        var taskId = await CreateTaskAsync(creator, "Test: email rules", creator.Id);
+        var taskId = await CreateTaskAsync(creator, teamId, "Test: email rules", creator.Id);
         Assert.Empty(factory.Emails.SentTo(creator.Email));
 
         var assigned = await creator.Client.PatchAsJsonAsync($"/api/tasks/{taskId}/assignee", new { assignedToId = assignee.Id });
         Assert.Equal(HttpStatusCode.OK, assigned.StatusCode);
         Assert.Single(factory.Emails.SentTo(assignee.Email));
 
-        // TaskUpdated and CommentAdded notifications are in-app only.
         Assert.Equal(HttpStatusCode.OK,
             (await creator.Client.PatchAsJsonAsync($"/api/tasks/{taskId}/status", new { status = "InProgress" })).StatusCode);
         Assert.Equal(HttpStatusCode.OK,
@@ -53,9 +55,9 @@ public sealed class EmailTests(TaskFlowApiFactory factory)
 
     private sealed record IdOnly(Guid Id);
 
-    private static async Task<Guid> CreateTaskAsync(TestUser creator, string title, Guid? assignedToId)
+    private static async Task<Guid> CreateTaskAsync(TestUser creator, Guid teamId, string title, Guid? assignedToId)
     {
-        var response = await creator.Client.PostAsJsonAsync("/api/tasks",
+        var response = await creator.Client.PostAsJsonAsync($"/api/teams/{teamId}/tasks",
             new { title, description = "", priority = "Medium", dueDate = (DateTime?)null, assignedToId });
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<ApiResult<IdOnly>>())!.Data!.Id;

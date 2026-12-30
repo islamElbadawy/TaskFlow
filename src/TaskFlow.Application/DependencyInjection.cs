@@ -19,7 +19,7 @@ public static class DependencyInjection
         // Who gets notified about task/comment events (stages notifications for the handler's SaveChanges)
         services.AddScoped<TaskNotifications>();
 
-        // Deadline reminders (run by the background job and POST /api/reminders/run)
+        // Deadline reminders (run by the background job)
         services.AddScoped<DeadlineReminderService>();
 
         // Auto-register all command handlers

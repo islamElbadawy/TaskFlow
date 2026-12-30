@@ -8,9 +8,11 @@ namespace TaskFlow.Application.Queries.Tasks;
 
 public static class TaskProjections
 {
-    /// <summary>One task with creator/assignee names and the comment count, translated to a single SQL query.</summary>
+    /// <summary>One task with team, creator/assignee names and the comment count, translated to a single SQL query.</summary>
     public static readonly Expression<Func<TaskItem, TaskDto>> ToDto = t => new TaskDto(
         t.Id,
+        t.TeamId,
+        t.Team.Name,
         t.Title,
         t.Description,
         t.Status.ToString(),
@@ -29,6 +31,8 @@ public static class TaskProjections
     /// <see cref="TaskListDto.IsOverdue"/>, so one request uses one clock for its filters and its rows.</summary>
     public static Expression<Func<TaskItem, TaskListDto>> ToListDto(DateTime now) => t => new TaskListDto(
         t.Id,
+        t.TeamId,
+        t.Team.Name,
         t.Title,
         t.Status.ToString(),
         t.Position,

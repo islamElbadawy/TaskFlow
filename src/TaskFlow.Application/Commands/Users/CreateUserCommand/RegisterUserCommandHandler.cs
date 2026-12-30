@@ -2,7 +2,6 @@
 using TaskFlow.Application.Common.Results;
 using TaskFlow.Application.DTOs;
 using TaskFlow.Domain.Entities;
-using TaskFlow.Domain.Enums;
 using TaskFlow.Domain.Interfaces;
 
 namespace TaskFlow.Application.Commands.Users;
@@ -40,8 +39,7 @@ public class RegisterUserCommandHandler : ICommandHandler<RegisterUserCommand, R
             FirstName = command.FirstName,
             LastName = command.LastName,
             Email = email,
-            PasswordHash = _passwordService.HashPassword(command.Password),
-            Role = UserRole.User
+            PasswordHash = _passwordService.HashPassword(command.Password)
         };
 
         await _unitOfWork.Users.AddAsync(user, cancellationToken);
@@ -53,9 +51,10 @@ public class RegisterUserCommandHandler : ICommandHandler<RegisterUserCommand, R
             LastName: user.LastName,
             FullName: $"{user.FirstName} {user.LastName}",
             Email: user.Email,
-            Role: user.Role.ToString(),
             IsActive: user.IsActive,
-            CreatedAt: user.CreatedAt
+            CreatedAt: user.CreatedAt,
+            HasPassword: user.HasPassword,
+            IsSuperAdmin: user.IsSuperAdmin
         );
 
         return Result<UserDto>.Success(userDto);

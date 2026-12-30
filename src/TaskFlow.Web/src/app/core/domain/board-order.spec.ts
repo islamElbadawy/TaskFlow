@@ -8,6 +8,8 @@ import {
 
 const makeTask = (id: string, status: TaskListItem['status'] = 'Todo'): TaskListItem => ({
   id,
+  teamId: '10000000-0000-0000-0000-000000000001',
+  teamName: 'Core Platform',
   title: `Task ${id}`,
   status,
   priority: 'Medium',

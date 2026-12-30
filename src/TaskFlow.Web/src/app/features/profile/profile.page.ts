@@ -97,73 +97,80 @@ interface PasswordModel {
         </form>
 
         <!-- 2. Password -->
-        <form
-          class="bg-panel border border-line rounded-2xl p-6"
-          novalidate
-          (submit)="onChangePassword($event)"
-        >
-          <h2 class="text-lg font-bold">{{ i18n.t('passwordSection') }}</h2>
+        @if (auth.user()?.hasPassword !== false) {
+          <form
+            class="bg-panel border border-line rounded-2xl p-6"
+            novalidate
+            (submit)="onChangePassword($event)"
+          >
+            <h2 class="text-lg font-bold">{{ i18n.t('passwordSection') }}</h2>
 
-          <div class="grid sm:grid-cols-3 gap-4 mt-5">
-            <div>
-              <label class="block font-bold text-[14px] mb-1.5" for="prof-cur-pw">
-                {{ i18n.t('currentPassword') }}
-              </label>
-              <input
-                id="prof-cur-pw"
-                type="password"
-                autocomplete="current-password"
-                class="tf-transition h-10 px-3 rounded-[var(--radius-control)] bg-panel border border-line text-[14px] w-full hover:border-slate/50"
-                [class.border-heat]="pwError('currentPassword') !== null"
-                [formField]="pwForm.currentPassword"
-              />
-              @if (pwError('currentPassword'); as err) {
-                <p class="text-heat text-[13px] mt-1.5">{{ err }}</p>
-              }
+            <div class="grid sm:grid-cols-3 gap-4 mt-5">
+              <div>
+                <label class="block font-bold text-[14px] mb-1.5" for="prof-cur-pw">
+                  {{ i18n.t('currentPassword') }}
+                </label>
+                <input
+                  id="prof-cur-pw"
+                  type="password"
+                  autocomplete="current-password"
+                  class="tf-transition h-10 px-3 rounded-[var(--radius-control)] bg-panel border border-line text-[14px] w-full hover:border-slate/50"
+                  [class.border-heat]="pwError('currentPassword') !== null"
+                  [formField]="pwForm.currentPassword"
+                />
+                @if (pwError('currentPassword'); as err) {
+                  <p class="text-heat text-[13px] mt-1.5">{{ err }}</p>
+                }
+              </div>
+
+              <div>
+                <label class="block font-bold text-[14px] mb-1.5" for="prof-new-pw">
+                  {{ i18n.t('newPassword') }}
+                </label>
+                <input
+                  id="prof-new-pw"
+                  type="password"
+                  autocomplete="new-password"
+                  class="tf-transition h-10 px-3 rounded-[var(--radius-control)] bg-panel border border-line text-[14px] w-full hover:border-slate/50"
+                  [class.border-heat]="pwError('newPassword') !== null"
+                  [formField]="pwForm.newPassword"
+                />
+                <p class="text-slate text-[13px] mt-1.5">{{ i18n.t('passwordHint') }}</p>
+                @if (pwError('newPassword'); as err) {
+                  <p class="text-heat text-[13px] mt-1">{{ err }}</p>
+                }
+              </div>
+
+              <div>
+                <label class="block font-bold text-[14px] mb-1.5" for="prof-cfm-pw">
+                  {{ i18n.t('confirmPassword') }}
+                </label>
+                <input
+                  id="prof-cfm-pw"
+                  type="password"
+                  autocomplete="new-password"
+                  class="tf-transition h-10 px-3 rounded-[var(--radius-control)] bg-panel border border-line text-[14px] w-full hover:border-slate/50"
+                  [class.border-heat]="pwError('confirmPassword') !== null"
+                  [formField]="pwForm.confirmPassword"
+                />
+                @if (pwError('confirmPassword'); as err) {
+                  <p class="text-heat text-[13px] mt-1.5">{{ err }}</p>
+                }
+              </div>
             </div>
 
-            <div>
-              <label class="block font-bold text-[14px] mb-1.5" for="prof-new-pw">
-                {{ i18n.t('newPassword') }}
-              </label>
-              <input
-                id="prof-new-pw"
-                type="password"
-                autocomplete="new-password"
-                class="tf-transition h-10 px-3 rounded-[var(--radius-control)] bg-panel border border-line text-[14px] w-full hover:border-slate/50"
-                [class.border-heat]="pwError('newPassword') !== null"
-                [formField]="pwForm.newPassword"
-              />
-              <p class="text-slate text-[13px] mt-1.5">{{ i18n.t('passwordHint') }}</p>
-              @if (pwError('newPassword'); as err) {
-                <p class="text-heat text-[13px] mt-1">{{ err }}</p>
-              }
+            <div class="mt-6">
+              <app-button type="submit" [busy]="changingPw()">
+                {{ i18n.t('changePasswordBtn') }}
+              </app-button>
             </div>
-
-            <div>
-              <label class="block font-bold text-[14px] mb-1.5" for="prof-cfm-pw">
-                {{ i18n.t('confirmPassword') }}
-              </label>
-              <input
-                id="prof-cfm-pw"
-                type="password"
-                autocomplete="new-password"
-                class="tf-transition h-10 px-3 rounded-[var(--radius-control)] bg-panel border border-line text-[14px] w-full hover:border-slate/50"
-                [class.border-heat]="pwError('confirmPassword') !== null"
-                [formField]="pwForm.confirmPassword"
-              />
-              @if (pwError('confirmPassword'); as err) {
-                <p class="text-heat text-[13px] mt-1.5">{{ err }}</p>
-              }
-            </div>
+          </form>
+        } @else {
+          <div class="bg-panel border border-line rounded-2xl p-6">
+            <h2 class="text-lg font-bold">{{ i18n.t('passwordSection') }}</h2>
+            <p class="text-slate mt-2 text-[14px]">{{ i18n.t('googleAccountPasswordNote') }}</p>
           </div>
-
-          <div class="mt-6">
-            <app-button type="submit" [busy]="changingPw()">
-              {{ i18n.t('changePasswordBtn') }}
-            </app-button>
-          </div>
-        </form>
+        }
 
         <!-- 3. Preferences -->
         <div class="bg-panel border border-line rounded-2xl p-6">

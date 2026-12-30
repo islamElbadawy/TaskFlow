@@ -52,9 +52,18 @@ services:
       ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=taskflow;Username=taskflow;Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}
       # Required (32+ chars) when running the api service; defaulted empty so `postgres mailpit` works standalone.
       JwtSettings__Secret: ${JWT_SECRET:-}
-      Smtp__Enabled: "true"
-      Smtp__Host: mailpit
-      Smtp__Port: "1025"
+      # Optional: enables Google Sign-In when set.
+      GoogleAuth__ClientId: ${GOOGLE_CLIENT_ID:-}
+      # Optional: promotes this existing user to Super Admin on startup.
+      SUPER_ADMIN_EMAIL: ${SUPER_ADMIN_EMAIL:-}
+      Smtp__Enabled: ${SMTP_ENABLED:-true}
+      Smtp__Host: ${SMTP_HOST:-mailpit}
+      Smtp__Port: ${SMTP_PORT:-1025}
+      Smtp__Security: ${SMTP_SECURITY:-Auto}
+      Smtp__Username: ${SMTP_USERNAME:-}
+      Smtp__Password: ${SMTP_PASSWORD:-}
+      Smtp__FromAddress: ${SMTP_FROM_ADDRESS:-noreply@taskflow.dev}
+      Smtp__FromName: ${SMTP_FROM_NAME:-Taskaty}
     ports:
       - "8080:8080"
     healthcheck:
