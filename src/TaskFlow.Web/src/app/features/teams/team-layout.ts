@@ -1,6 +1,8 @@
-import { ChangeDetectionStrategy, Component, OnDestroy, effect, inject, input } from '@angular/core';
-import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { ChangeDetectionStrategy, Component, OnDestroy, computed, effect, inject, input, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import { LucideKanban, LucideList, LucideUsers } from '@lucide/angular';
+import { filter } from 'rxjs';
 import { TeamRole } from '../../core/api/models';
 import { TranslationService } from '../../core/i18n/translation.service';
 import { TeamContextStore } from '../../core/teams/team-context.store';
@@ -14,7 +16,6 @@ import { AppSkeleton } from '../../shared/ui/skeleton';
   imports: [
     RouterOutlet,
     RouterLink,
-    RouterLinkActive,
     AppSkeleton,
     AppErrorState,
     AppEmptyState,
@@ -79,24 +80,39 @@ import { AppSkeleton } from '../../shared/ui/skeleton';
         >
           <a
             [routerLink]="['/teams', team.id, 'board']"
-            routerLinkActive="text-ink border-flow font-bold"
-            class="tf-transition flex items-center gap-2 h-10 px-3.5 text-sm text-slate hover:text-ink border-b-2 border-transparent -mb-px whitespace-nowrap"
+            [class.text-ink]="isBoardActive()"
+            [class.border-flow]="isBoardActive()"
+            [class.font-bold]="isBoardActive()"
+            [class.text-slate]="!isBoardActive()"
+            [class.border-transparent]="!isBoardActive()"
+            [attr.aria-current]="isBoardActive() ? 'page' : null"
+            class="tf-transition flex items-center gap-2 h-10 px-3.5 text-sm hover:text-ink border-b-2 -mb-px whitespace-nowrap"
           >
             <svg lucideKanban class="size-4" [strokeWidth]="1.8" aria-hidden="true"></svg>
             <span>{{ i18n.t('board') }}</span>
           </a>
           <a
             [routerLink]="['/teams', team.id, 'tasks']"
-            routerLinkActive="text-ink border-flow font-bold"
-            class="tf-transition flex items-center gap-2 h-10 px-3.5 text-sm text-slate hover:text-ink border-b-2 border-transparent -mb-px whitespace-nowrap"
+            [class.text-ink]="isTasksActive()"
+            [class.border-flow]="isTasksActive()"
+            [class.font-bold]="isTasksActive()"
+            [class.text-slate]="!isTasksActive()"
+            [class.border-transparent]="!isTasksActive()"
+            [attr.aria-current]="isTasksActive() ? 'page' : null"
+            class="tf-transition flex items-center gap-2 h-10 px-3.5 text-sm hover:text-ink border-b-2 -mb-px whitespace-nowrap"
           >
             <svg lucideList class="size-4" [strokeWidth]="1.8" aria-hidden="true"></svg>
             <span>{{ i18n.t('tasks') }}</span>
           </a>
           <a
             [routerLink]="['/teams', team.id, 'members']"
-            routerLinkActive="text-ink border-flow font-bold"
-            class="tf-transition flex items-center gap-2 h-10 px-3.5 text-sm text-slate hover:text-ink border-b-2 border-transparent -mb-px whitespace-nowrap"
+            [class.text-ink]="isMembersActive()"
+            [class.border-flow]="isMembersActive()"
+            [class.font-bold]="isMembersActive()"
+            [class.text-slate]="!isMembersActive()"
+            [class.border-transparent]="!isMembersActive()"
+            [attr.aria-current]="isMembersActive() ? 'page' : null"
+            class="tf-transition flex items-center gap-2 h-10 px-3.5 text-sm hover:text-ink border-b-2 -mb-px whitespace-nowrap"
           >
             <svg lucideUsers class="size-4" [strokeWidth]="1.8" aria-hidden="true"></svg>
             <span>{{ i18n.t('members') }}</span>
@@ -110,10 +126,29 @@ import { AppSkeleton } from '../../shared/ui/skeleton';
 })
 export class TeamLayout implements OnDestroy {
   readonly teamId = input.required<string>();
+  private readonly router = inject(Router);
   protected readonly teamContext = inject(TeamContextStore);
   protected readonly i18n = inject(TranslationService);
 
+  private readonly currentUrl = signal(this.router.url);
+  protected readonly isBoardActive = computed(() =>
+    /\/teams\/[^/]+\/board(?:$|[/?#])/.test(this.currentUrl()),
+  );
+  protected readonly isTasksActive = computed(() =>
+    /\/teams\/[^/]+\/tasks(?:$|[/?#/])/.test(this.currentUrl()),
+  );
+  protected readonly isMembersActive = computed(() =>
+    /\/teams\/[^/]+\/members(?:$|[/?#])/.test(this.currentUrl()),
+  );
+
   constructor() {
+    this.router.events
+      .pipe(
+        filter((e): e is NavigationEnd => e instanceof NavigationEnd),
+        takeUntilDestroyed(),
+      )
+      .subscribe((e) => this.currentUrl.set(e.urlAfterRedirects));
+
     effect(() => {
       const id = this.teamId();
       if (id) {

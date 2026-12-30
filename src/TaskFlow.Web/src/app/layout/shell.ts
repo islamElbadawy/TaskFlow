@@ -10,7 +10,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import {
   LucideActivity,
   LucideBell,
@@ -38,7 +38,6 @@ import { AppPrefs } from '../shared/ui/prefs';
   imports: [
     RouterOutlet,
     RouterLink,
-    RouterLinkActive,
     A11yModule,
     BrandMark,
     AppPrefs,
@@ -88,10 +87,11 @@ import { AppPrefs } from '../shared/ui/prefs';
 
             <a
               routerLink="/dashboard"
-              routerLinkActive="text-ink font-bold"
-              #dashActive="routerLinkActive"
-              [attr.aria-current]="dashActive.isActive ? 'page' : null"
-              class="tf-transition relative z-[1] flex items-center gap-2 h-10 px-3 rounded-[var(--radius-control)] text-slate hover:text-ink hover:bg-ink/5 whitespace-nowrap"
+              [class.text-ink]="isDashboardActive()"
+              [class.font-bold]="isDashboardActive()"
+              [class.text-slate]="!isDashboardActive()"
+              [attr.aria-current]="isDashboardActive() ? 'page' : null"
+              class="tf-transition relative z-[1] flex items-center gap-2 h-10 px-3 rounded-[var(--radius-control)] hover:text-ink hover:bg-ink/5 whitespace-nowrap"
             >
               <svg lucideActivity class="size-[18px]" [strokeWidth]="1.8" aria-hidden="true"></svg>
               <span>{{ i18n.t('today') }}</span>
@@ -100,10 +100,11 @@ import { AppPrefs } from '../shared/ui/prefs';
             @if (isSuperAdmin()) {
               <a
                 routerLink="/admin"
-                routerLinkActive="text-ink font-bold"
-                #adminActive="routerLinkActive"
-                [attr.aria-current]="adminActive.isActive ? 'page' : null"
-                class="tf-transition relative z-[1] flex items-center gap-2 h-10 px-3 rounded-[var(--radius-control)] text-slate hover:text-ink hover:bg-ink/5 whitespace-nowrap"
+                [class.text-ink]="isAdminActive()"
+                [class.font-bold]="isAdminActive()"
+                [class.text-slate]="!isAdminActive()"
+                [attr.aria-current]="isAdminActive() ? 'page' : null"
+                class="tf-transition relative z-[1] flex items-center gap-2 h-10 px-3 rounded-[var(--radius-control)] hover:text-ink hover:bg-ink/5 whitespace-nowrap"
               >
                 <svg lucideShieldCheck class="size-[18px]" [strokeWidth]="1.8" aria-hidden="true"></svg>
                 <span>{{ i18n.t('superAdminNav') }}</span>
@@ -276,7 +277,7 @@ import { AppPrefs } from '../shared/ui/prefs';
                 [attr.aria-label]="userName()"
                 (click)="toggleAccount($event)"
               >
-                <app-avatar [name]="userName()" size="lg" [solid]="true" />
+                <app-avatar [name]="userName()" [avatarUrl]="auth.user()?.avatarUrl" size="lg" [solid]="true" />
                 <span class="leading-tight hidden xl:block text-start">
                   <span class="block font-bold text-sm"><bdi>{{ userName() }}</bdi></span>
                 </span>
@@ -365,6 +366,12 @@ export class AppShell {
 
   protected readonly userName = computed(() => this.auth.user()?.fullName ?? '');
   protected readonly isSuperAdmin = computed(() => this.auth.user()?.isSuperAdmin === true);
+  protected readonly isDashboardActive = computed(() =>
+    /^\/dashboard(?:$|[/?#/])/.test(this.currentUrl()),
+  );
+  protected readonly isAdminActive = computed(() =>
+    /^\/admin(?:$|[/?#/])/.test(this.currentUrl()),
+  );
 
   constructor() {
     this.teamContext.loadMyTeams().subscribe();
@@ -382,8 +389,16 @@ export class AppShell {
     afterRenderEffect(() => {
       this.currentUrl();
       this.i18n.lang();
+      this.isSuperAdmin();
+      this.isDashboardActive();
+      this.isAdminActive();
       this.positionIndicator();
+      requestAnimationFrame(() => this.positionIndicator());
     });
+
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      void document.fonts.ready.then(() => this.positionIndicator());
+    }
 
     effect(() => {
       const tick = this.notifications.ringTick();
