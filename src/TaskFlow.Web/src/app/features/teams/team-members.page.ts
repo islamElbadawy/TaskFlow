@@ -137,7 +137,7 @@ import { ConfirmDialogService } from '../../shared/ui/confirm-dialog';
                         [value]="m.role"
                         [disabled]="isLastAdmin(m) || busyMemberId() === m.userId"
                         [title]="isLastAdmin(m) ? i18n.t('lastTeamAdminRule') : ''"
-                        (change)="onChangeRole(m, $any($event.target).value)"
+                        (change)="onChangeRole(m, $event)"
                       >
                         @for (r of roles; track r) {
                           <option [value]="r" [selected]="m.role === r">{{ roleLabel(r) }}</option>
@@ -316,7 +316,9 @@ export class TeamMembersPage {
       });
   }
 
-  async onChangeRole(member: TeamMember, nextRole: TeamRole): Promise<void> {
+  async onChangeRole(member: TeamMember, event: Event): Promise<void> {
+    const select = event.target as HTMLSelectElement;
+    const nextRole = select.value as TeamRole;
     const teamId = this.teamContext.activeTeamId();
     if (!teamId || member.role === nextRole) return;
 
@@ -326,7 +328,7 @@ export class TeamMembersPage {
       confirmLabel: this.i18n.t('changeRole'),
     });
     if (!ok) {
-      this.teamContext.refreshMembers(teamId);
+      select.value = member.role;
       return;
     }
 
@@ -343,6 +345,7 @@ export class TeamMembersPage {
           this.toast.info(this.i18n.t('roleChanged'));
         },
         error: (err: unknown) => {
+          select.value = member.role;
           this.teamContext.refreshMembers(teamId);
           this.toast.error(err instanceof ApiError ? err.detail : this.i18n.t('genericError'));
         },
