@@ -29,7 +29,17 @@ public sealed class SmtpEmailSender : IEmailSender
         mime.From.Add(new MailboxAddress(settings.FromName, settings.FromAddress));
         mime.To.Add(new MailboxAddress(message.ToName, message.ToEmail));
         mime.Subject = message.Subject;
-        mime.Body = new BodyBuilder { TextBody = message.TextBody, HtmlBody = message.HtmlBody }.ToMessageBody();
+        var bodyBuilder = new BodyBuilder { TextBody = message.TextBody, HtmlBody = message.HtmlBody };
+        if (message.HtmlBody.Contains($"cid:{NotificationEmails.BrandLogoContentId}", StringComparison.Ordinal))
+        {
+            var logo = bodyBuilder.LinkedResources.Add(
+                "taskaty-logo.png",
+                TaskatyBrandLogo.GetPngBytes(),
+                ContentType.Parse("image/png"));
+            logo.ContentId = NotificationEmails.BrandLogoContentId;
+            logo.ContentDisposition = new ContentDisposition(ContentDisposition.Inline);
+        }
+        mime.Body = bodyBuilder.ToMessageBody();
 
         using var client = new SmtpClient { Timeout = settings.TimeoutSeconds * 1000 };
         await client.ConnectAsync(settings.Host, settings.Port, settings.Security, cancellationToken);

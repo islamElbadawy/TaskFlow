@@ -52,6 +52,11 @@ public sealed class EmailDeliveryTests : IAsyncLifetime
         Assert.Contains("Hi Bob Tester,", full!.Text);
         Assert.Contains("Due: 2026-11-20 14:30 UTC", full.Text);
         Assert.Contains("<strong>Task</strong>", full.HTML);
+        Assert.Contains("Taskaty", full.HTML);
+        Assert.Contains("cid:taskaty-logo", full.HTML);
+        var inlineLogo = Assert.Single(full.Inline);
+        Assert.Equal("taskaty-logo.png", inlineLogo.FileName);
+        Assert.Equal("image/png", inlineLogo.ContentType);
     }
 
     private sealed record MailpitList(List<MailpitSummary> Messages);
@@ -60,5 +65,7 @@ public sealed class EmailDeliveryTests : IAsyncLifetime
 
     private sealed record MailpitAddress(string Name, string Address);
 
-    private sealed record MailpitMessage(string Text, string HTML);
+    private sealed record MailpitInline(string FileName, string ContentType);
+
+    private sealed record MailpitMessage(string Text, string HTML, List<MailpitInline> Inline);
 }
