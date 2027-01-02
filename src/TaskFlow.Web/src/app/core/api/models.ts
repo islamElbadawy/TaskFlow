@@ -274,6 +274,28 @@ export interface TaskAttachment {
   createdAt: string;
 }
 
+export type TaskActivityAction =
+  | 'TaskCreated'
+  | 'StatusChanged'
+  | 'AssigneeChanged'
+  | 'PriorityChanged'
+  | 'DueDateChanged'
+  | 'TaskUpdated'
+  | 'AttachmentUploaded'
+  | 'AttachmentDeleted';
+
+export interface TaskActivity {
+  id: string;
+  taskId: string;
+  actorUserId: string | null;
+  actorName: string;
+  actorAvatarUrl: string | null;
+  action: TaskActivityAction;
+  fromValue: string | null;
+  toValue: string | null;
+  createdAt: string;
+}
+
 export interface Comment {
   id: string;
   content: string;

@@ -20,6 +20,7 @@ public class UnitOfWork : IUnitOfWork
     public IRepository<MediaAsset> MediaAssets { get; }
     public IRepository<PasswordResetToken> PasswordResetTokens { get; }
     public IRepository<AuditLog> AuditLogs { get; }
+    public IRepository<TaskActivity> TaskActivities { get; }
 
     public UnitOfWork(ApplicationDbContext context)
     {
@@ -35,6 +36,7 @@ public class UnitOfWork : IUnitOfWork
         MediaAssets = new Repository<MediaAsset>(_context);
         PasswordResetTokens = new Repository<PasswordResetToken>(_context);
         AuditLogs = new Repository<AuditLog>(_context);
+        TaskActivities = new Repository<TaskActivity>(_context);
     }
 
     public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)

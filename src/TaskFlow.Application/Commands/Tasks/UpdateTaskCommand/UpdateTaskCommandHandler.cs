@@ -4,6 +4,7 @@ using TaskFlow.Application.Common.Notifications;
 using TaskFlow.Application.Common.Results;
 using TaskFlow.Application.DTOs;
 using TaskFlow.Application.Queries.Tasks;
+using TaskFlow.Domain.Entities;
 using TaskFlow.Domain.Enums;
 using TaskFlow.Domain.Interfaces;
 
@@ -64,11 +65,59 @@ public class UpdateTaskCommandHandler : ICommandHandler<UpdateTaskCommand, Resul
             task.MoveTo(status, await _unitOfWork.TasksItems.NextPositionAsync(task.TeamId, status, cancellationToken));
         task.AssignTo(command.AssignedToId);
 
+        var changed = (task.Title, task.Description, task.Priority, task.DueDate, task.Status, task.AssignedToUserId) != before;
+        if (changed)
+        {
+            var userIds = new List<Guid> { actorId };
+            if (task.AssignedToUserId != before.AssignedToUserId)
+            {
+                if (before.AssignedToUserId is { } prevId) userIds.Add(prevId);
+                if (task.AssignedToUserId is { } nextId) userIds.Add(nextId);
+            }
+            var distinctIds = userIds.Distinct().ToList();
+            var userNames = (await _unitOfWork.Users.ListAsync(
+                u => distinctIds.Contains(u.Id),
+                u => new { u.Id, Name = u.FirstName + " " + u.LastName },
+                cancellationToken)).ToDictionary(u => u.Id, u => u.Name);
+            var actorName = userNames.GetValueOrDefault(actorId, "Unknown");
+
+            if (task.Status != before.Status)
+            {
+                await _unitOfWork.TaskActivities.AddAsync(TaskActivity.Create(
+                    task.Id, actorId, actorName, TaskActivityActions.StatusChanged,
+                    fromValue: before.Status.ToString(), toValue: task.Status.ToString()), cancellationToken);
+            }
+            if (task.AssignedToUserId != before.AssignedToUserId)
+            {
+                await _unitOfWork.TaskActivities.AddAsync(TaskActivity.Create(
+                    task.Id, actorId, actorName, TaskActivityActions.AssigneeChanged,
+                    fromValue: before.AssignedToUserId is { } p ? userNames.GetValueOrDefault(p) : null,
+                    toValue: task.AssignedToUserId is { } n ? userNames.GetValueOrDefault(n) : null), cancellationToken);
+            }
+            if (task.Priority != before.Priority)
+            {
+                await _unitOfWork.TaskActivities.AddAsync(TaskActivity.Create(
+                    task.Id, actorId, actorName, TaskActivityActions.PriorityChanged,
+                    fromValue: before.Priority.ToString(), toValue: task.Priority.ToString()), cancellationToken);
+            }
+            if (task.DueDate != before.DueDate)
+            {
+                await _unitOfWork.TaskActivities.AddAsync(TaskActivity.Create(
+                    task.Id, actorId, actorName, TaskActivityActions.DueDateChanged,
+                    fromValue: before.DueDate?.ToString("O"), toValue: task.DueDate?.ToString("O")), cancellationToken);
+            }
+            if (task.Title != before.Title || task.Description != before.Description)
+            {
+                await _unitOfWork.TaskActivities.AddAsync(TaskActivity.Create(
+                    task.Id, actorId, actorName, TaskActivityActions.TaskUpdated), cancellationToken);
+            }
+        }
+
         if (task.AssignedToUserId != before.AssignedToUserId)
             await _taskNotifications.TaskAssignedAsync(actorId, task.TeamId, task.Id, task.Title, task.AssignedToUserId, cancellationToken);
         if (task.Status == TaskItemStatus.Done && before.Status != TaskItemStatus.Done)
             await _taskNotifications.TaskCompletedAsync(actorId, task.TeamId, task.Id, task.Title, task.CreatedByUserId, cancellationToken);
-        if ((task.Title, task.Description, task.Priority, task.DueDate, task.Status, task.AssignedToUserId) != before)
+        if (changed)
             await _taskNotifications.TaskUpdatedAsync(actorId, task.TeamId, task.Id, task.Title, task.AssignedToUserId, cancellationToken);
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);

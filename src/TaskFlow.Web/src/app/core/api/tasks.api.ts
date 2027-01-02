@@ -6,6 +6,7 @@ import {
   MoveTaskRequest,
   Paginated,
   Task,
+  TaskActivity,
   TaskListItem,
   TaskPriority,
   TaskStatus,
@@ -80,5 +81,10 @@ export class TasksApi {
 
   delete(id: string): Observable<boolean> {
     return this.http.delete<boolean>(`/api/tasks/${id}`);
+  }
+
+  getHistory(id: string, page = 1, pageSize = 50): Observable<Paginated<TaskActivity>> {
+    const params = new HttpParams({ fromObject: { page: String(page), pageSize: String(pageSize) } });
+    return this.http.get<Paginated<TaskActivity>>(`/api/tasks/${id}/history`, { params });
   }
 }

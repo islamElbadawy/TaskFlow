@@ -5,6 +5,7 @@ import {
   effect,
   inject,
   input,
+  output,
   signal,
   untracked,
 } from '@angular/core';
@@ -13,6 +14,8 @@ import { finalize } from 'rxjs';
 import { MediaApi } from '../../../core/api/media.api';
 import { TaskAttachment } from '../../../core/api/models';
 import { ApiError } from '../../../core/http/api-error';
+import { DateFmtPipe } from '../../../core/i18n/date-fmt.pipe';
+import { RelTimePipe } from '../../../core/i18n/rel-time.pipe';
 import { TranslationService } from '../../../core/i18n/translation.service';
 import { ToastService } from '../../../core/toast/toast.service';
 import { AppButton } from '../../../shared/ui/button';
@@ -20,7 +23,7 @@ import { ConfirmDialogService } from '../../../shared/ui/confirm-dialog';
 
 @Component({
   selector: 'app-task-attachments',
-  imports: [AppButton, LucidePaperclip, LucideFileText, LucideDownload, LucideTrash2, LucideX],
+  imports: [AppButton, DateFmtPipe, RelTimePipe, LucidePaperclip, LucideFileText, LucideDownload, LucideTrash2, LucideX],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="mt-10 max-w-[68ch]">
@@ -98,6 +101,12 @@ import { ConfirmDialogService } from '../../../shared/ui/confirm-dialog';
                     } @else if (att.processingStatus === 'Failed') {
                       <span class="text-heat">{{ i18n.t('attachmentFailed') }}</span>
                     }
+                  </p>
+                  <p
+                    class="text-[11px] text-slate truncate mt-0.5"
+                    [title]="att.createdAt | dateFmt: { dateStyle: 'medium', timeStyle: 'short' }"
+                  >
+                    <bdi>{{ i18n.dict().uploadedBy(att.uploadedByName) }}</bdi> · {{ att.createdAt | relTime }}
                   </p>
                 </div>
 
@@ -180,6 +189,7 @@ export class TaskAttachmentsComponent {
   readonly taskId = input.required<string>();
   readonly currentUserId = input<string | null>(null);
   readonly canEditTask = input(false);
+  readonly changed = output<void>();
 
   protected readonly i18n = inject(TranslationService);
   private readonly mediaApi = inject(MediaApi);
@@ -312,6 +322,7 @@ export class TaskAttachmentsComponent {
           });
         }
         this.toast.info(this.i18n.t('attachmentDeleted'));
+        this.changed.emit();
       },
       error: (err: unknown) => {
         this.toast.error(err instanceof ApiError ? err.detail : this.i18n.t('genericError'));
@@ -347,6 +358,7 @@ export class TaskAttachmentsComponent {
             this.schedulePendingRefresh(teamId, taskId);
           }
           this.toast.info(this.i18n.t('attachmentUploaded'));
+          this.changed.emit();
         },
         error: (err: unknown) => {
           this.toast.error(err instanceof ApiError ? err.detail : this.i18n.t('genericError'));

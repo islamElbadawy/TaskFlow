@@ -491,6 +491,31 @@ export const AR = {
   download: 'تنزيل',
   close: 'إغلاق',
   preview: 'معاينة',
+  uploadedBy: (name: string) => `رفعها ${name}`,
+
+  // Task History
+  historyCount: (n: number) =>
+    pickAr(n, {
+      one: 'نشاط واحد',
+      two: 'نشاطان',
+      few: `${arNum.format(n)} أنشطة`,
+      many: `${arNum.format(n)} نشاطاً`,
+      other: `${arNum.format(n)} نشاط`,
+    }),
+  noHistoryYet: 'لا يوجد سجل نشاط بعد.',
+  loadOlderHistory: 'عرض أنشطة أقدم',
+  historyCreated: 'أنشأ هذه المهمة',
+  historyMovedStatus: 'غيّر الحالة',
+  historyAssignedTo: (name: string) => `أسندها إلى ${name}`,
+  historyReassigned: (from: string, to: string) => `أعاد إسنادها من ${from} إلى ${to}`,
+  historyUnassigned: (from: string) => `ألغى إسنادها من ${from}`,
+  historyPriorityChanged: (from: string, to: string) => `غيّر الأولوية من ${from} إلى ${to}`,
+  historyDueDateSet: (date: string) => `حدد الموعد النهائي إلى ${date}`,
+  historyDueDateCleared: 'أزال الموعد النهائي',
+  historyDueDateChanged: (from: string, to: string) => `غيّر الموعد النهائي من ${from} إلى ${to}`,
+  historyUpdatedDetails: 'حدّث تفاصيل المهمة',
+  historyUploadedAttachment: 'رفع مرفقاً',
+  historyDeletedAttachment: 'حذف مرفقاً',
 
   // Forgot / Reset Password
   forgotPassword: 'نسيت كلمة المرور؟',

@@ -70,6 +70,16 @@ public class TasksController : ControllerBase
         return this.ToActionResult(result);
     }
 
+    /// <summary>Chronological activity history for a task (status transitions, attachments, assignments, edits).</summary>
+    [HttpGet("tasks/{id:guid}/history")]
+    public async Task<IActionResult> GetHistory(Guid id, [FromQuery] int page = 1, [FromQuery] int pageSize = 50)
+    {
+        var result = await _queryDispatcher.DispatchAsync(
+            new GetTaskHistoryQuery { TaskId = id, Page = page, PageSize = pageSize },
+            HttpContext.RequestAborted);
+        return this.ToActionResult(result);
+    }
+
     /// <summary>Replaces title, description, priority, due date, assignee and status.</summary>
     [HttpPut("tasks/{id:guid}")]
     public async Task<IActionResult> Update(Guid id, [FromBody] UpdateTaskCommand command)

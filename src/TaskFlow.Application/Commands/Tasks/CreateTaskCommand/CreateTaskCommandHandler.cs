@@ -68,6 +68,12 @@ public class CreateTaskCommandHandler : ICommandHandler<CreateTaskCommand, Resul
         };
 
         await _unitOfWork.TasksItems.AddAsync(taskItem, cancellationToken);
+        await _unitOfWork.TaskActivities.AddAsync(TaskActivity.Create(
+            taskItem.Id,
+            command.CreatedById,
+            $"{createdBy.FirstName} {createdBy.LastName}".Trim(),
+            TaskActivityActions.TaskCreated,
+            toValue: taskItem.Status.ToString()), cancellationToken);
         await _taskNotifications.TaskAssignedAsync(command.CreatedById, command.TeamId, taskItem.Id, taskItem.Title,
             taskItem.AssignedToUserId, cancellationToken);
 

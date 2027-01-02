@@ -16,6 +16,7 @@ public interface IUnitOfWork
     IRepository<MediaAsset> MediaAssets { get; }
     IRepository<PasswordResetToken> PasswordResetTokens { get; }
     IRepository<AuditLog> AuditLogs { get; }
+    IRepository<TaskActivity> TaskActivities { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

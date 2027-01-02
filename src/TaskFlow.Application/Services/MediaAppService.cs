@@ -213,7 +213,16 @@ public sealed class MediaAppService
             asset.MarkReady(savedPdfKey, thumbStorageKey: null, bytes.Length, width: null, height: null, sha, "application/pdf");
         }
 
+        var uploader = await _unitOfWork.Users.GetByIdAsync(actorId, cancellationToken);
+        var uploaderName = uploader is not null ? $"{uploader.FirstName} {uploader.LastName}".Trim() : string.Empty;
+
         await _unitOfWork.MediaAssets.AddAsync(asset, cancellationToken);
+        await _unitOfWork.TaskActivities.AddAsync(TaskActivity.Create(
+            taskId,
+            actorId,
+            string.IsNullOrWhiteSpace(uploaderName) ? "Unknown" : uploaderName,
+            TaskActivityActions.AttachmentUploaded,
+            toValue: asset.OriginalFileName), cancellationToken);
         try
         {
             await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -227,9 +236,6 @@ public sealed class MediaAppService
 
         if (isImage)
             await _signal.EnqueueAsync(asset.Id, cancellationToken);
-
-        var uploader = await _unitOfWork.Users.GetByIdAsync(actorId, cancellationToken);
-        var uploaderName = uploader is not null ? $"{uploader.FirstName} {uploader.LastName}" : string.Empty;
 
         return Result<TaskAttachmentDto>.Success(new TaskAttachmentDto(
             asset.Id,
@@ -294,6 +300,15 @@ public sealed class MediaAppService
 
         if (asset.UploadedByUserId != actorId && !task.CanBeEditedBy(actorId, access.Value.Role))
             return Result<bool>.Forbidden("You do not have permission to delete this attachment.");
+
+        var actorName = (await _unitOfWork.Users.ListAsync(
+            u => u.Id == actorId, u => u.FirstName + " " + u.LastName, cancellationToken)).SingleOrDefault() ?? "Unknown";
+        await _unitOfWork.TaskActivities.AddAsync(TaskActivity.Create(
+            taskId,
+            actorId,
+            actorName,
+            TaskActivityActions.AttachmentDeleted,
+            fromValue: asset.OriginalFileName), cancellationToken);
 
         await DeleteAssetRecordAndFilesAsync(asset.Id, cancellationToken);
         return Result<bool>.Success(true);

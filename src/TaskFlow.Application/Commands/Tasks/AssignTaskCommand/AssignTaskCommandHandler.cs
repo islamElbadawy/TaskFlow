@@ -4,6 +4,7 @@ using TaskFlow.Application.Common.Notifications;
 using TaskFlow.Application.Common.Results;
 using TaskFlow.Application.DTOs;
 using TaskFlow.Application.Queries.Tasks;
+using TaskFlow.Domain.Entities;
 using TaskFlow.Domain.Interfaces;
 
 namespace TaskFlow.Application.Commands.Tasks;
@@ -52,7 +53,28 @@ public class AssignTaskCommandHandler : ICommandHandler<AssignTaskCommand, Resul
         task.AssignTo(command.AssignedToId);
 
         if (task.AssignedToUserId != previousAssigneeId)
+        {
+            var userIds = new List<Guid> { actorId };
+            if (previousAssigneeId is { } prevId) userIds.Add(prevId);
+            if (task.AssignedToUserId is { } nextId) userIds.Add(nextId);
+            var distinctIds = userIds.Distinct().ToList();
+
+            var userNames = (await _unitOfWork.Users.ListAsync(
+                u => distinctIds.Contains(u.Id),
+                u => new { u.Id, Name = u.FirstName + " " + u.LastName },
+                cancellationToken)).ToDictionary(u => u.Id, u => u.Name);
+
+            await _unitOfWork.TaskActivities.AddAsync(TaskActivity.Create(
+                task.Id,
+                actorId,
+                userNames.GetValueOrDefault(actorId, "Unknown"),
+                TaskActivityActions.AssigneeChanged,
+                fromValue: previousAssigneeId is { } p ? userNames.GetValueOrDefault(p) : null,
+                toValue: task.AssignedToUserId is { } n ? userNames.GetValueOrDefault(n) : null),
+                cancellationToken);
+
             await _taskNotifications.TaskAssignedAsync(actorId, task.TeamId, task.Id, task.Title, task.AssignedToUserId, cancellationToken);
+        }
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         await _taskNotifications.PublishAsync(cancellationToken);

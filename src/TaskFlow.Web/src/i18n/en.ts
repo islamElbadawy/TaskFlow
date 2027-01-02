@@ -454,6 +454,28 @@ export const EN = {
   download: 'Download',
   close: 'Close',
   preview: 'Preview',
+  uploadedBy: (name: string) => `Uploaded by ${name}`,
+
+  // Task History
+  historyCount: (n: number) =>
+    pickEn(n, {
+      one: `${enNum.format(n)} activity`,
+      other: `${enNum.format(n)} activities`,
+    }),
+  noHistoryYet: 'No activity recorded yet.',
+  loadOlderHistory: 'Load older activity',
+  historyCreated: 'created this task',
+  historyMovedStatus: 'changed status',
+  historyAssignedTo: (name: string) => `assigned to ${name}`,
+  historyReassigned: (from: string, to: string) => `reassigned from ${from} to ${to}`,
+  historyUnassigned: (from: string) => `unassigned ${from}`,
+  historyPriorityChanged: (from: string, to: string) => `changed priority from ${from} to ${to}`,
+  historyDueDateSet: (date: string) => `set due date to ${date}`,
+  historyDueDateCleared: 'cleared the due date',
+  historyDueDateChanged: (from: string, to: string) => `changed due date from ${from} to ${to}`,
+  historyUpdatedDetails: 'updated task details',
+  historyUploadedAttachment: 'uploaded attachment',
+  historyDeletedAttachment: 'deleted attachment',
 
   // Forgot / Reset Password
   forgotPassword: 'Forgot password?',

@@ -21,6 +21,7 @@ import {
   Paginated,
   TASK_STATUSES,
   Task,
+  TaskActivity,
   TaskPriority,
   TaskStatus,
 } from '../../core/api/models';
@@ -48,6 +49,7 @@ import { AppEmptyState } from '../../shared/ui/empty-state';
 import { AppErrorState } from '../../shared/ui/error-state';
 import { AppSkeleton } from '../../shared/ui/skeleton';
 import { TaskAttachmentsComponent } from './components/task-attachments';
+import { TaskHistoryComponent } from './components/task-history';
 
 const PRIORITY_BAR: Record<TaskPriority, string> = {
   Low: 'bg-todo/50',
@@ -66,6 +68,7 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
     AppEmptyState,
     AppDueTick,
     TaskAttachmentsComponent,
+    TaskHistoryComponent,
     DateFmtPipe,
     RelTimePipe,
     LucideChevronLeft,
@@ -135,6 +138,7 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
               [taskId]="t.id"
               [currentUserId]="auth.user()?.id ?? null"
               [canEditTask]="mayEdit()"
+              (changed)="reloadHistory()"
             />
 
             <!-- Comments -->
@@ -257,6 +261,15 @@ const PRIORITY_BAR: Record<TaskPriority, string> = {
                 </app-button>
               </div>
             </form>
+
+            <!-- Activity History -->
+            <app-task-history
+              [activities]="history()"
+              [totalCount]="historyTotal()"
+              [hasMore]="hasMoreHistory()"
+              [loadingMore]="loadingMoreHistory()"
+              (loadMore)="loadMoreHistory()"
+            />
           </article>
 
           <!-- Sidebar metadata -->
@@ -374,6 +387,22 @@ export class TaskPage {
     () => this.comments().length < this.commentsTotal(),
   );
 
+  private readonly historyResource = httpResource<Paginated<TaskActivity>>(() => ({
+    url: `/api/tasks/${this.id()}/history`,
+    params: { page: '1', pageSize: '50' },
+  }));
+  protected readonly history = linkedSignal<TaskActivity[]>(
+    () => this.historyResource.value()?.items ?? [],
+  );
+  protected readonly historyTotal = linkedSignal<number>(
+    () => this.historyResource.value()?.totalCount ?? 0,
+  );
+  private readonly historyPage = signal(1);
+  protected readonly hasMoreHistory = computed(
+    () => this.history().length < this.historyTotal(),
+  );
+  protected readonly loadingMoreHistory = signal(false);
+
   protected readonly activeMembers = this.teamContext.activeMembers;
 
   protected readonly isNotFound = computed(() => {
@@ -440,6 +469,7 @@ export class TaskPage {
     effect(() => {
       this.id();
       this.commentsPage.set(1);
+      this.historyPage.set(1);
     });
   }
 
@@ -477,6 +507,7 @@ export class TaskPage {
       .subscribe({
         next: (updated) => {
           this.task.set(updated);
+          this.reloadHistory();
           this.toast.info(this.i18n.dict().statusChanged(this.statusLabel(nextStatus)));
         },
         error: (err: unknown) => {
@@ -505,6 +536,7 @@ export class TaskPage {
       .subscribe({
         next: (updated) => {
           this.task.set(updated);
+          this.reloadHistory();
           this.toast.info(this.i18n.t('assigneeChanged'));
         },
         error: (err: unknown) => {
@@ -531,6 +563,29 @@ export class TaskPage {
         next: () => {
           this.toast.info(this.i18n.t('taskDeleted'));
           void this.router.navigateByUrl(this.backRoute());
+        },
+        error: (err: unknown) => {
+          this.toast.error(err instanceof ApiError ? err.detail : this.i18n.t('genericError'));
+        },
+      });
+  }
+
+  protected reloadHistory(): void {
+    this.historyPage.set(1);
+    this.historyResource.reload();
+  }
+
+  protected loadMoreHistory(): void {
+    const nextPage = this.historyPage() + 1;
+    this.loadingMoreHistory.set(true);
+    this.tasksApi
+      .getHistory(this.id(), nextPage, 50)
+      .pipe(finalize(() => this.loadingMoreHistory.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.historyPage.set(nextPage);
+          this.history.update((prev) => [...prev, ...res.items]);
+          this.historyTotal.set(res.totalCount);
         },
         error: (err: unknown) => {
           this.toast.error(err instanceof ApiError ? err.detail : this.i18n.t('genericError'));

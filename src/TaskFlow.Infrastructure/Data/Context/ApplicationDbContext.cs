@@ -33,6 +33,7 @@ public class ApplicationDbContext : DbContext
     public DbSet<MediaAsset> MediaAssets { get; set; }
     public DbSet<PasswordResetToken> PasswordResetTokens { get; set; }
     public DbSet<AuditLog> AuditLogs { get; set; }
+    public DbSet<TaskActivity> TaskActivities { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

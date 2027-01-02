@@ -24,6 +24,7 @@ public class TaskItem : BaseEntity
     public User? AssignedTo { get; set; }
     public ICollection<Comment> Comments { get; set; } = new List<Comment>();
     public ICollection<MediaAsset> Attachments { get; set; } = new List<MediaAsset>();
+    public ICollection<TaskActivity> Activities { get; set; } = new List<TaskActivity>();
 
     // ---- Permission rules (one place for every task handler, evaluated using caller's TeamRole) ----
 

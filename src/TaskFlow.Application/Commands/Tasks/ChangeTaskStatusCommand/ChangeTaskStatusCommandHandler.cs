@@ -4,6 +4,7 @@ using TaskFlow.Application.Common.Notifications;
 using TaskFlow.Application.Common.Results;
 using TaskFlow.Application.DTOs;
 using TaskFlow.Application.Queries.Tasks;
+using TaskFlow.Domain.Entities;
 using TaskFlow.Domain.Enums;
 using TaskFlow.Domain.Interfaces;
 
@@ -48,7 +49,19 @@ public class ChangeTaskStatusCommandHandler : ICommandHandler<ChangeTaskStatusCo
 
         if (status != task.Status)
         {
+            var previousStatus = task.Status;
             task.MoveTo(status, await _unitOfWork.TasksItems.NextPositionAsync(task.TeamId, status, cancellationToken));
+
+            var actorName = (await _unitOfWork.Users.ListAsync(
+                u => u.Id == actorId, u => u.FirstName + " " + u.LastName, cancellationToken)).SingleOrDefault() ?? "Unknown";
+            await _unitOfWork.TaskActivities.AddAsync(TaskActivity.Create(
+                task.Id,
+                actorId,
+                actorName,
+                TaskActivityActions.StatusChanged,
+                fromValue: previousStatus.ToString(),
+                toValue: status.ToString()), cancellationToken);
+
             await _taskNotifications.StatusChangedAsync(actorId, task, cancellationToken);
         }
 
