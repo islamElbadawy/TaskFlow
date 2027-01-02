@@ -25,9 +25,11 @@ public class CreateTeamCommandHandler : ICommandHandler<CreateTeamCommand, Resul
         if (!_currentUserService.TryGetUserId(out var actorId))
             return Result<TeamDetailDto>.Unauthorized(CurrentUserExtensions.NoActorMessage);
 
-        var creatorName = (await _unitOfWork.Users.ListAsync(
-            u => u.Id == actorId, u => u.FirstName + " " + u.LastName, cancellationToken)).SingleOrDefault();
-        if (creatorName is null)
+        var creator = (await _unitOfWork.Users.ListAsync(
+            u => u.Id == actorId,
+            u => new { Name = u.FirstName + " " + u.LastName, u.Email },
+            cancellationToken)).SingleOrDefault();
+        if (creator is null)
             return Result<TeamDetailDto>.Unauthorized(CurrentUserExtensions.NoActorMessage);
 
         var team = new Team
@@ -46,6 +48,14 @@ public class CreateTeamCommandHandler : ICommandHandler<CreateTeamCommand, Resul
 
         await _unitOfWork.Teams.AddAsync(team, cancellationToken);
         await _unitOfWork.TeamMembers.AddAsync(ownerMembership, cancellationToken);
+        await _unitOfWork.AuditLogs.AddAsync(AuditLog.Create(
+            actorId,
+            creator.Name,
+            creator.Email,
+            AuditActions.TeamCreated,
+            AuditTargetTypes.Team,
+            team.Id,
+            team.Name), cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return Result<TeamDetailDto>.Success(new TeamDetailDto(
@@ -53,7 +63,7 @@ public class CreateTeamCommandHandler : ICommandHandler<CreateTeamCommand, Resul
             team.Name,
             team.Description,
             team.CreatedByUserId,
-            creatorName,
+            creator.Name,
             TeamRole.Admin.ToString(),
             1,
             team.CreatedAt,
@@ -139,6 +149,20 @@ public class DeleteTeamCommandHandler : ICommandHandler<DeleteTeamCommand, Resul
             return Result<bool>.Forbidden(TeamAccessExtensions.SuspendedMessage(access.Value.SuspensionReason));
         if (access.Value.Role != TeamRole.Admin)
             return Result<bool>.Forbidden("Only team Admins can delete this team.");
+
+        var actor = (await _unitOfWork.Users.ListAsync(
+            u => u.Id == actorId,
+            u => new { Name = u.FirstName + " " + u.LastName, u.Email },
+            cancellationToken)).SingleOrDefault();
+
+        await _unitOfWork.AuditLogs.AddAsync(AuditLog.Create(
+            actorId,
+            actor?.Name ?? "Unknown",
+            actor?.Email ?? string.Empty,
+            AuditActions.TeamDeleted,
+            AuditTargetTypes.Team,
+            team.Id,
+            team.Name), cancellationToken);
 
         await _unitOfWork.Teams.DeleteAsync(team, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);

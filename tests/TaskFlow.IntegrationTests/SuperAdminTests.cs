@@ -15,8 +15,19 @@ public sealed class SuperAdminTests(TaskFlowApiFactory factory)
 
         await (await user.Client.GetAsync("/api/admin/teams"))
             .ShouldBeProblemAsync(HttpStatusCode.Forbidden);
+        await (await user.Client.GetAsync($"/api/admin/teams/{SeedTeams.CorePlatform}"))
+            .ShouldBeProblemAsync(HttpStatusCode.Forbidden);
         await (await user.Client.PatchAsJsonAsync($"/api/admin/teams/{SeedTeams.CorePlatform}/suspend",
             new { isSuspended = true, reason = "Nope" }))
+            .ShouldBeProblemAsync(HttpStatusCode.Forbidden);
+        await (await user.Client.GetAsync("/api/admin/users"))
+            .ShouldBeProblemAsync(HttpStatusCode.Forbidden);
+        await (await user.Client.PatchAsJsonAsync($"/api/admin/users/{user.Id}/status",
+            new { isActive = false }))
+            .ShouldBeProblemAsync(HttpStatusCode.Forbidden);
+        await (await user.Client.DeleteAsync($"/api/admin/users/{user.Id}"))
+            .ShouldBeProblemAsync(HttpStatusCode.Forbidden);
+        await (await user.Client.GetAsync("/api/admin/audit-logs"))
             .ShouldBeProblemAsync(HttpStatusCode.Forbidden);
         await (await user.Client.GetAsync("/api/admin/announcements"))
             .ShouldBeProblemAsync(HttpStatusCode.Forbidden);
@@ -26,18 +37,29 @@ public sealed class SuperAdminTests(TaskFlowApiFactory factory)
     }
 
     [Fact]
-    public async Task Super_admin_sees_team_metadata_but_cannot_access_non_member_team_content()
+    public async Task Super_admin_sees_team_creator_and_members_but_cannot_access_non_member_team_content()
     {
         var superAdmin = await factory.LoginAsync(SeedUsers.Admin);
 
-        // Metadata list includes MobileApp (which admin@taskflow.dev is NOT a member of).
+        // Metadata list includes MobileApp (which admin@taskflow.dev is NOT a member of) plus its creator.
         var teams = await ReadAsync<List<AdminTeamBody>>(await superAdmin.GetAsync("/api/admin/teams"));
         var mobile = Assert.Single(teams, t => t.Id == SeedTeams.MobileApp);
         Assert.Equal("Mobile App", mobile.Name);
         Assert.True(mobile.MemberCount >= 1);
         Assert.True(mobile.TaskCount >= 1);
+        Assert.NotNull(mobile.CreatedByUserId);
+        Assert.False(string.IsNullOrWhiteSpace(mobile.CreatedByName));
+        Assert.False(string.IsNullOrWhiteSpace(mobile.CreatedByEmail));
 
-        // Zero-Content-Access: Super Admin is strictly forbidden from reading MobileApp's content.
+        // Team detail exposes creator metadata and member roster, never task titles/comments.
+        var detail = await ReadAsync<AdminTeamDetailBody>(
+            await superAdmin.GetAsync($"/api/admin/teams/{SeedTeams.MobileApp}"));
+        Assert.Equal("Mobile App", detail.Name);
+        Assert.Equal(mobile.CreatedByUserId, detail.CreatedByUserId);
+        Assert.NotEmpty(detail.Members);
+        Assert.Contains(detail.Members, m => m.Role == "Admin");
+
+        // Zero-Content-Access: Super Admin is strictly forbidden from reading MobileApp's task content or comments.
         await (await superAdmin.GetAsync($"/api/teams/{SeedTeams.MobileApp}"))
             .ShouldBeProblemAsync(HttpStatusCode.Forbidden);
         await (await superAdmin.GetAsync($"/api/teams/{SeedTeams.MobileApp}/dashboard"))
@@ -202,9 +224,112 @@ public sealed class SuperAdminTests(TaskFlowApiFactory factory)
         Assert.Contains("Open Taskaty", email.HtmlBody);
     }
 
+    [Fact]
+    public async Task Super_admin_can_list_deactivate_reactivate_and_delete_users_with_safety_guards()
+    {
+        var superAdmin = await factory.LoginAsync(SeedUsers.Admin);
+        var cleanUser = await factory.RegisterAsync("CleanTarget");
+        var owner = await factory.RegisterAsync("GuardOwner");
+        var commenter = await factory.RegisterAsync("GuardCommenter");
+
+        var teamId = await TaskFlowApiFactory.CreateTeamAsync(owner.Client, "Guard Team");
+        await TaskFlowApiFactory.AddTeamMemberAsync(owner.Client, teamId, commenter.Email, "Member");
+        var task = await ReadAsync<IdOnly>(await owner.Client.PostAsJsonAsync($"/api/teams/{teamId}/tasks",
+            new { title = "Protected task", description = "", priority = "Low", assignedToId = commenter.Id }));
+        Assert.Equal(HttpStatusCode.OK,
+            (await commenter.Client.PostAsJsonAsync($"/api/tasks/{task.Id}/comments",
+                new { content = "Protected comment" })).StatusCode);
+
+        // Search users list.
+        var found = await ReadAsync<Page<AdminUserBody>>(
+            await superAdmin.GetAsync($"/api/admin/users?search={Uri.EscapeDataString(cleanUser.Email)}"));
+        var listed = Assert.Single(found.Items);
+        Assert.Equal(cleanUser.Id, listed.Id);
+        Assert.True(listed.IsActive);
+
+        // Cannot deactivate or delete self.
+        await (await superAdmin.PatchAsJsonAsync($"/api/admin/users/{DataSeeder.UserIds.Admin}/status",
+            new { isActive = false })).ShouldBeProblemAsync(HttpStatusCode.Conflict);
+        await (await superAdmin.DeleteAsync($"/api/admin/users/{DataSeeder.UserIds.Admin}"))
+            .ShouldBeProblemAsync(HttpStatusCode.Conflict);
+
+        // Deactivate immediately revokes existing JWT; reactivate allows login again.
+        var deactivated = await ReadAsync<AdminUserBody>(await superAdmin.PatchAsJsonAsync(
+            $"/api/admin/users/{cleanUser.Id}/status", new { isActive = false }));
+        Assert.False(deactivated.IsActive);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await cleanUser.Client.GetAsync("/api/users/me")).StatusCode);
+
+        var inactiveFilter = await ReadAsync<Page<AdminUserBody>>(
+            await superAdmin.GetAsync($"/api/admin/users?isActive=false&search={Uri.EscapeDataString(cleanUser.Email)}"));
+        Assert.Single(inactiveFilter.Items);
+
+        var reactivated = await ReadAsync<AdminUserBody>(await superAdmin.PatchAsJsonAsync(
+            $"/api/admin/users/{cleanUser.Id}/status", new { isActive = true }));
+        Assert.True(reactivated.IsActive);
+        var relogin = await factory.LoginAsync(cleanUser.Email, TestUser.Password);
+        Assert.Equal(HttpStatusCode.OK, (await relogin.GetAsync("/api/users/me")).StatusCode);
+
+        // Deleting last active admin, task creator, or commenter returns 409 Conflict.
+        await (await superAdmin.DeleteAsync($"/api/admin/users/{owner.Id}"))
+            .ShouldBeProblemAsync(HttpStatusCode.Conflict);
+        await (await superAdmin.DeleteAsync($"/api/admin/users/{commenter.Id}"))
+            .ShouldBeProblemAsync(HttpStatusCode.Conflict);
+
+        // Deleting a clean user succeeds and immediately rejects their token.
+        Assert.Equal(HttpStatusCode.OK, (await superAdmin.DeleteAsync($"/api/admin/users/{cleanUser.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await relogin.GetAsync("/api/users/me")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Super_admin_audit_logs_track_admin_and_system_actions_with_filtering()
+    {
+        var superAdmin = await factory.LoginAsync(SeedUsers.Admin);
+        var tempUser = await factory.RegisterAsync("AuditTemp");
+        var owner = await factory.RegisterAsync("AuditOwner");
+        var teamId = await TaskFlowApiFactory.CreateTeamAsync(owner.Client, "Audit Tracked Team");
+
+        Assert.Equal(HttpStatusCode.OK, (await superAdmin.PatchAsJsonAsync(
+            $"/api/admin/teams/{teamId}/suspend",
+            new { isSuspended = true, reason = "Audit check" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await superAdmin.PatchAsJsonAsync(
+            $"/api/admin/users/{tempUser.Id}/status",
+            new { isActive = false })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await superAdmin.DeleteAsync($"/api/admin/users/{tempUser.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await superAdmin.PostAsJsonAsync("/api/admin/announcements",
+            new
+            {
+                title = "Audit Announcement",
+                message = "Logged in audit trail",
+                targetAudience = "TeamAdminsOnly",
+                sendEmail = false
+            })).StatusCode);
+
+        var teamLogs = await ReadAsync<Page<AuditLogBody>>(
+            await superAdmin.GetAsync($"/api/admin/audit-logs?targetType=Team&search={Uri.EscapeDataString("Audit Tracked Team")}"));
+        Assert.Contains(teamLogs.Items, l => l.Action == "TeamCreated" && l.TargetId == teamId);
+        Assert.Contains(teamLogs.Items, l => l.Action == "TeamSuspended" && l.TargetId == teamId && l.Details == "Audit check");
+
+        var deletedLogs = await ReadAsync<Page<AuditLogBody>>(
+            await superAdmin.GetAsync($"/api/admin/audit-logs?action=UserDeleted&search={Uri.EscapeDataString(tempUser.Email)}"));
+        var deletedEntry = Assert.Single(deletedLogs.Items);
+        Assert.Equal("User", deletedEntry.TargetType);
+        Assert.Equal(tempUser.Id, deletedEntry.TargetId);
+        Assert.Contains(tempUser.Email, deletedEntry.TargetLabel);
+
+        var annLogs = await ReadAsync<Page<AuditLogBody>>(
+            await superAdmin.GetAsync($"/api/admin/audit-logs?action=AnnouncementBroadcast&search={Uri.EscapeDataString("Audit Announcement")}"));
+        Assert.Single(annLogs.Items);
+    }
+
     private sealed record IdOnly(Guid Id);
     private sealed record AdminTeamBody(Guid Id, string Name, bool IsSuspended, string? SuspensionReason,
-        int MemberCount, int TaskCount);
+        int MemberCount, int TaskCount, Guid? CreatedByUserId, string? CreatedByName, string? CreatedByEmail);
+    private sealed record AdminTeamMemberBody(Guid UserId, string FullName, string Email, string Role, bool IsActive);
+    private sealed record AdminTeamDetailBody(Guid Id, string Name, Guid? CreatedByUserId,
+        string? CreatedByName, string? CreatedByEmail, List<AdminTeamMemberBody> Members);
+    private sealed record AdminUserBody(Guid Id, string FullName, string Email, bool IsActive, bool IsSuperAdmin);
+    private sealed record AuditLogBody(Guid Id, Guid? ActorUserId, string ActorName, string ActorEmail,
+        string Action, string TargetType, Guid? TargetId, string? TargetLabel, string? Details);
     private sealed record TeamSummaryBody(Guid Id, bool IsSuspended, string? SuspensionReason);
     private sealed record RecentTaskBody(Guid Id, Guid TeamId);
     private sealed record DashboardBody(List<TeamSummaryBody> Teams, List<RecentTaskBody> RecentTasks);

@@ -11,6 +11,17 @@ public class SetTeamSuspendedCommand : ICommand<Result<AdminTeamDto>>
     public string? Reason { get; set; }
 }
 
+public class SetUserActiveCommand : ICommand<Result<AdminUserDto>>
+{
+    public Guid UserId { get; set; }
+    public bool IsActive { get; set; }
+}
+
+public class AdminDeleteUserCommand : ICommand<Result<bool>>
+{
+    public Guid UserId { get; set; }
+}
+
 public class BroadcastAnnouncementCommand : ICommand<Result<AnnouncementDto>>
 {
     public const string AllActiveUsers = "AllActiveUsers";

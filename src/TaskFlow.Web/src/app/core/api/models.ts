@@ -66,6 +66,66 @@ export interface AdminTeam {
   memberCount: number;
   taskCount: number;
   createdAt: string;
+  createdByUserId: string | null;
+  createdByName: string | null;
+  createdByEmail: string | null;
+}
+
+export interface AdminTeamMember {
+  userId: string;
+  fullName: string;
+  email: string;
+  role: TeamRole;
+  isActive: boolean;
+  isSuperAdmin: boolean;
+  avatarUrl: string | null;
+  joinedAt: string;
+}
+
+export interface AdminTeamDetail {
+  id: string;
+  name: string;
+  description: string;
+  isSuspended: boolean;
+  suspensionReason: string | null;
+  suspendedAt: string | null;
+  suspendedByName: string | null;
+  createdByUserId: string | null;
+  createdByName: string | null;
+  createdByEmail: string | null;
+  memberCount: number;
+  taskCount: number;
+  createdAt: string;
+  members: AdminTeamMember[];
+}
+
+export interface AdminUser {
+  id: string;
+  firstName: string;
+  lastName: string;
+  fullName: string;
+  email: string;
+  isActive: boolean;
+  isSuperAdmin: boolean;
+  hasPassword: boolean;
+  hasGoogle: boolean;
+  avatarUrl: string | null;
+  teamCount: number;
+  createdTeamsCount: number;
+  createdAt: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  actorUserId: string | null;
+  actorName: string;
+  actorEmail: string;
+  action: string;
+  targetType: string;
+  targetId: string | null;
+  targetLabel: string | null;
+  details: string | null;
+  createdAt: string;
 }
 
 export interface SystemAnnouncement {

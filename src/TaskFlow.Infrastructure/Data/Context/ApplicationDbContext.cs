@@ -32,6 +32,7 @@ public class ApplicationDbContext : DbContext
     public DbSet<SystemAnnouncement> SystemAnnouncements { get; set; }
     public DbSet<MediaAsset> MediaAssets { get; set; }
     public DbSet<PasswordResetToken> PasswordResetTokens { get; set; }
+    public DbSet<AuditLog> AuditLogs { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

@@ -8,8 +8,8 @@ using TaskFlow.Application.Queries.Admin;
 namespace TaskFlow.API.Controllers;
 
 /// <summary>
-/// Privacy-preserving Super Admin control plane: team metadata and suspension lockouts plus system broadcast
-/// announcements. Never exposes team task titles, descriptions, comments, or member identities.
+/// Super Admin control plane: team metadata/members and suspension lockouts, user lifecycle management,
+/// system audit logs, and broadcast announcements. Never exposes team task titles, descriptions, or comments.
 /// </summary>
 [Authorize]
 [ApiController]
@@ -32,11 +32,49 @@ public class AdminController : ControllerBase
         return this.ToActionResult(result);
     }
 
+    [HttpGet("teams/{teamId:guid}")]
+    public async Task<IActionResult> GetTeamDetail(Guid teamId)
+    {
+        var result = await _queryDispatcher.DispatchAsync(
+            new GetAdminTeamDetailQuery { TeamId = teamId }, HttpContext.RequestAborted);
+        return this.ToActionResult(result);
+    }
+
     [HttpPatch("teams/{teamId:guid}/suspend")]
     public async Task<IActionResult> SetTeamSuspended(Guid teamId, [FromBody] SetTeamSuspendedCommand command)
     {
         command.TeamId = teamId;
         var result = await _commandDispatcher.DispatchAsync(command, HttpContext.RequestAborted);
+        return this.ToActionResult(result);
+    }
+
+    [HttpGet("users")]
+    public async Task<IActionResult> GetUsers([FromQuery] GetAdminUsersQuery query)
+    {
+        var result = await _queryDispatcher.DispatchAsync(query, HttpContext.RequestAborted);
+        return this.ToActionResult(result);
+    }
+
+    [HttpPatch("users/{userId:guid}/status")]
+    public async Task<IActionResult> SetUserActive(Guid userId, [FromBody] SetUserActiveCommand command)
+    {
+        command.UserId = userId;
+        var result = await _commandDispatcher.DispatchAsync(command, HttpContext.RequestAborted);
+        return this.ToActionResult(result);
+    }
+
+    [HttpDelete("users/{userId:guid}")]
+    public async Task<IActionResult> DeleteUser(Guid userId)
+    {
+        var result = await _commandDispatcher.DispatchAsync(
+            new AdminDeleteUserCommand { UserId = userId }, HttpContext.RequestAborted);
+        return this.ToActionResult(result);
+    }
+
+    [HttpGet("audit-logs")]
+    public async Task<IActionResult> GetAuditLogs([FromQuery] GetAuditLogsQuery query)
+    {
+        var result = await _queryDispatcher.DispatchAsync(query, HttpContext.RequestAborted);
         return this.ToActionResult(result);
     }
 

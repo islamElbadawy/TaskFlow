@@ -68,7 +68,21 @@ public class AddTeamMemberCommandHandler : ICommandHandler<AddTeamMemberCommand,
             Role = role
         };
 
+        var actor = (await _unitOfWork.Users.ListAsync(
+            u => u.Id == actorId,
+            u => new { Name = u.FirstName + " " + u.LastName, u.Email },
+            cancellationToken)).SingleOrDefault();
+
         await _unitOfWork.TeamMembers.AddAsync(membership, cancellationToken);
+        await _unitOfWork.AuditLogs.AddAsync(AuditLog.Create(
+            actorId,
+            actor?.Name ?? "Unknown",
+            actor?.Email ?? string.Empty,
+            AuditActions.TeamMemberAdded,
+            AuditTargetTypes.Team,
+            team.Id,
+            team.Name,
+            $"Added {user.FirstName} {user.LastName} ({user.Email}) as {role}"), cancellationToken);
         await _taskNotifications.TeamMemberAddedAsync(actorId, team.Id, team.Name, user.Id, role, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         await _taskNotifications.PublishAsync(cancellationToken);
@@ -135,7 +149,29 @@ public class UpdateTeamMemberRoleCommandHandler : ICommandHandler<UpdateTeamMemb
                 await _unitOfWork.IsLastActiveTeamAdminAsync(command.TeamId, command.UserId, cancellationToken))
                 return Result<TeamMemberDto>.Conflict(LastActiveAdminMessage);
 
+            var oldRole = membership.Role;
             membership.Role = newRole;
+
+            var actor = (await _unitOfWork.Users.ListAsync(
+                u => u.Id == actorId,
+                u => new { Name = u.FirstName + " " + u.LastName, u.Email },
+                cancellationToken)).SingleOrDefault();
+            var target = (await _unitOfWork.Users.ListAsync(
+                u => u.Id == command.UserId,
+                u => new { Name = u.FirstName + " " + u.LastName, u.Email },
+                cancellationToken)).SingleOrDefault();
+
+            await _unitOfWork.AuditLogs.AddAsync(AuditLog.Create(
+                actorId,
+                actor?.Name ?? "Unknown",
+                actor?.Email ?? string.Empty,
+                AuditActions.TeamRoleChanged,
+                AuditTargetTypes.Team,
+                team.Id,
+                team.Name,
+                $"Changed {(target is null ? command.UserId.ToString() : $"{target.Name} ({target.Email})")} role: {oldRole} -> {newRole}"),
+                cancellationToken);
+
             await _taskNotifications.TeamRoleChangedAsync(actorId, team.Id, team.Name, command.UserId, newRole,
                 cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -179,8 +215,9 @@ public class RemoveTeamMemberCommandHandler : ICommandHandler<RemoveTeamMemberCo
         if (!_currentUserService.TryGetUserId(out var actorId))
             return Result<bool>.Unauthorized(CurrentUserExtensions.NoActorMessage);
 
-        var teamExists = await _unitOfWork.Teams.AnyAsync(t => t.Id == command.TeamId, cancellationToken);
-        if (!teamExists)
+        var team = (await _unitOfWork.Teams.ListAsync(
+            t => t.Id == command.TeamId, t => new { t.Id, t.Name }, cancellationToken)).SingleOrDefault();
+        if (team is null)
             return Result<bool>.NotFound(TeamAccessExtensions.TeamNotFoundMessage);
 
         var access = await _unitOfWork.GetTeamAccessAsync(command.TeamId, actorId, cancellationToken);
@@ -207,6 +244,26 @@ public class RemoveTeamMemberCommandHandler : ICommandHandler<RemoveTeamMemberCo
             cancellationToken);
         foreach (var task in openAssigned)
             task.AssignTo(null);
+
+        var actor = (await _unitOfWork.Users.ListAsync(
+            u => u.Id == actorId,
+            u => new { Name = u.FirstName + " " + u.LastName, u.Email },
+            cancellationToken)).SingleOrDefault();
+        var target = (await _unitOfWork.Users.ListAsync(
+            u => u.Id == command.UserId,
+            u => new { Name = u.FirstName + " " + u.LastName, u.Email },
+            cancellationToken)).SingleOrDefault();
+
+        await _unitOfWork.AuditLogs.AddAsync(AuditLog.Create(
+            actorId,
+            actor?.Name ?? "Unknown",
+            actor?.Email ?? string.Empty,
+            AuditActions.TeamMemberRemoved,
+            AuditTargetTypes.Team,
+            team.Id,
+            team.Name,
+            $"Removed {(target is null ? command.UserId.ToString() : $"{target.Name} ({target.Email})")}"),
+            cancellationToken);
 
         await _unitOfWork.TeamMembers.DeleteAsync(membership, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);

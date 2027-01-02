@@ -45,6 +45,15 @@ public class RegisterUserCommandHandler : ICommandHandler<RegisterUserCommand, R
 
         await _unitOfWork.Users.AddAsync(user, cancellationToken);
         await _unitOfWork.Notifications.AddAsync(WelcomeNotification.Create(user.Id), cancellationToken);
+        await _unitOfWork.AuditLogs.AddAsync(AuditLog.Create(
+            user.Id,
+            user.FullName,
+            user.Email,
+            AuditActions.UserRegistered,
+            AuditTargetTypes.User,
+            user.Id,
+            $"{user.FullName} ({user.Email})",
+            "Email & password"), cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         var userDto = new UserDto(

@@ -46,6 +46,21 @@ public class SetTeamSuspendedCommandHandler : ICommandHandler<SetTeamSuspendedCo
 
         if (changed)
         {
+            var actor = (await _unitOfWork.Users.ListAsync(
+                u => u.Id == actorId,
+                u => new { Name = u.FirstName + " " + u.LastName, u.Email },
+                cancellationToken)).SingleOrDefault();
+
+            await _unitOfWork.AuditLogs.AddAsync(AuditLog.Create(
+                actorId,
+                actor?.Name ?? "Super Admin",
+                actor?.Email ?? string.Empty,
+                command.IsSuspended ? AuditActions.TeamSuspended : AuditActions.TeamReactivated,
+                AuditTargetTypes.Team,
+                team.Id,
+                team.Name,
+                command.IsSuspended ? team.SuspensionReason : "Team reactivated"), cancellationToken);
+
             var adminIds = await _unitOfWork.TeamMembers.ListAsync(
                 m => m.TeamId == team.Id && m.Role == TeamRole.Admin && m.User.IsActive,
                 m => m.UserId,
@@ -71,10 +86,188 @@ public class SetTeamSuspendedCommandHandler : ICommandHandler<SetTeamSuspendedCo
                 t.SuspendedAt,
                 t.Members.Count,
                 t.Tasks.Count,
-                t.CreatedAt),
+                t.CreatedAt,
+                t.CreatedByUserId,
+                t.CreatedBy != null ? t.CreatedBy.FirstName + " " + t.CreatedBy.LastName : null,
+                t.CreatedBy != null ? t.CreatedBy.Email : null),
             cancellationToken)).Single();
 
         return Result<AdminTeamDto>.Success(dto);
+    }
+}
+
+public class SetUserActiveCommandHandler : ICommandHandler<SetUserActiveCommand, Result<AdminUserDto>>
+{
+    private readonly IUnitOfWork _unitOfWork;
+    private readonly ICurrentUserService _currentUserService;
+
+    public SetUserActiveCommandHandler(IUnitOfWork unitOfWork, ICurrentUserService currentUserService)
+    {
+        _unitOfWork = unitOfWork;
+        _currentUserService = currentUserService;
+    }
+
+    public async Task<Result<AdminUserDto>> HandleAsync(SetUserActiveCommand command,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_currentUserService.TryGetUserId(out var actorId))
+            return Result<AdminUserDto>.Unauthorized(CurrentUserExtensions.NoActorMessage);
+
+        if (!await _unitOfWork.IsSuperAdminAsync(actorId, cancellationToken))
+            return Result<AdminUserDto>.Forbidden(TeamAccessExtensions.SuperAdminForbiddenMessage);
+
+        if (command.UserId == actorId)
+            return Result<AdminUserDto>.Conflict("You cannot change the active status of your own account.");
+
+        var user = await _unitOfWork.Users.GetByIdAsync(command.UserId, cancellationToken);
+        if (user is null)
+            return Result<AdminUserDto>.NotFound("User not found.");
+
+        if (user.IsSuperAdmin)
+            return Result<AdminUserDto>.Conflict("Cannot deactivate or modify another Super Admin account.");
+
+        if (user.IsActive != command.IsActive)
+        {
+            user.IsActive = command.IsActive;
+            if (!command.IsActive)
+                user.RevokeTokens();
+
+            var actor = (await _unitOfWork.Users.ListAsync(
+                u => u.Id == actorId,
+                u => new { Name = u.FirstName + " " + u.LastName, u.Email },
+                cancellationToken)).SingleOrDefault();
+
+            await _unitOfWork.AuditLogs.AddAsync(AuditLog.Create(
+                actorId,
+                actor?.Name ?? "Super Admin",
+                actor?.Email ?? string.Empty,
+                command.IsActive ? AuditActions.UserReactivated : AuditActions.UserDeactivated,
+                AuditTargetTypes.User,
+                user.Id,
+                $"{user.FullName} ({user.Email})"), cancellationToken);
+
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+
+        var dto = (await _unitOfWork.Users.ListAsync(
+            u => u.Id == user.Id,
+            u => new AdminUserDto(
+                u.Id,
+                u.FirstName,
+                u.LastName,
+                u.FirstName + " " + u.LastName,
+                u.Email,
+                u.IsActive,
+                u.IsSuperAdmin,
+                u.PasswordHash != null && u.PasswordHash != "",
+                u.GoogleId != null && u.GoogleId != "",
+                u.AvatarMediaId != null ? "/api/media/avatars/" + u.AvatarMediaId.Value.ToString() : null,
+                u.TeamMemberships.Count,
+                u.CreatedTeams.Count,
+                u.CreatedAt),
+            cancellationToken)).Single();
+
+        return Result<AdminUserDto>.Success(dto);
+    }
+}
+
+public class AdminDeleteUserCommandHandler : ICommandHandler<AdminDeleteUserCommand, Result<bool>>
+{
+    private readonly IUnitOfWork _unitOfWork;
+    private readonly ICurrentUserService _currentUserService;
+    private readonly IMediaStorage _mediaStorage;
+
+    public AdminDeleteUserCommandHandler(
+        IUnitOfWork unitOfWork,
+        ICurrentUserService currentUserService,
+        IMediaStorage mediaStorage)
+    {
+        _unitOfWork = unitOfWork;
+        _currentUserService = currentUserService;
+        _mediaStorage = mediaStorage;
+    }
+
+    public async Task<Result<bool>> HandleAsync(AdminDeleteUserCommand command,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_currentUserService.TryGetUserId(out var actorId))
+            return Result<bool>.Unauthorized(CurrentUserExtensions.NoActorMessage);
+
+        if (!await _unitOfWork.IsSuperAdminAsync(actorId, cancellationToken))
+            return Result<bool>.Forbidden(TeamAccessExtensions.SuperAdminForbiddenMessage);
+
+        if (command.UserId == actorId)
+            return Result<bool>.Conflict("You cannot delete your own account from the admin panel.");
+
+        var user = await _unitOfWork.Users.GetByIdAsync(command.UserId, cancellationToken);
+        if (user is null)
+            return Result<bool>.NotFound("User not found.");
+
+        if (user.IsSuperAdmin)
+            return Result<bool>.Conflict("Cannot delete another Super Admin account.");
+
+        var adminTeamIds = await _unitOfWork.TeamMembers.ListAsync(
+            m => m.UserId == user.Id && m.Role == TeamRole.Admin,
+            m => m.TeamId,
+            cancellationToken);
+
+        foreach (var teamId in adminTeamIds)
+        {
+            if (await _unitOfWork.IsLastActiveTeamAdminAsync(teamId, user.Id, cancellationToken))
+                return Result<bool>.Conflict(
+                    "Cannot delete user while they are the last active Admin of a team. Deactivate the account instead.");
+        }
+
+        var hasCreatedTasks = await _unitOfWork.TasksItems
+            .AnyAsync(t => t.CreatedByUserId == user.Id, cancellationToken);
+        var hasComments = await _unitOfWork.Comments
+            .AnyAsync(c => c.UserId == user.Id, cancellationToken);
+
+        if (hasCreatedTasks || hasComments)
+            return Result<bool>.Conflict(
+                "Cannot delete user who has created tasks or comments. Deactivate the account instead.");
+
+        var mediaAssets = await _unitOfWork.MediaAssets.ListAsync(
+            m => m.UploadedByUserId == user.Id || m.UserId == user.Id,
+            m => new { m.StorageKey, m.ThumbStorageKey, m.PendingTempPath },
+            cancellationToken);
+
+        var actor = (await _unitOfWork.Users.ListAsync(
+            u => u.Id == actorId,
+            u => new { Name = u.FirstName + " " + u.LastName, u.Email },
+            cancellationToken)).SingleOrDefault();
+
+        await _unitOfWork.AuditLogs.AddAsync(AuditLog.Create(
+            actorId,
+            actor?.Name ?? "Super Admin",
+            actor?.Email ?? string.Empty,
+            AuditActions.UserDeleted,
+            AuditTargetTypes.User,
+            user.Id,
+            $"{user.FullName} ({user.Email})",
+            "Permanently deleted user account"), cancellationToken);
+
+        user.RevokeTokens();
+        await _unitOfWork.Users.DeleteAsync(user, cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        // Best-effort cleanup of deleted user's media blobs after commit.
+        foreach (var asset in mediaAssets)
+        {
+            await _mediaStorage.TryDeleteRawTempAsync(asset.PendingTempPath, CancellationToken.None);
+            if (!string.IsNullOrEmpty(asset.StorageKey))
+            {
+                var otherRefs = await _unitOfWork.MediaAssets.CountAsync(
+                    a => a.StorageKey == asset.StorageKey, CancellationToken.None);
+                if (otherRefs == 0)
+                {
+                    await _mediaStorage.DeleteObjectIfExistsAsync(asset.StorageKey, CancellationToken.None);
+                    await _mediaStorage.DeleteObjectIfExistsAsync(asset.ThumbStorageKey, CancellationToken.None);
+                }
+            }
+        }
+
+        return Result<bool>.Success(true);
     }
 }
 
@@ -131,6 +324,22 @@ public class BroadcastAnnouncementCommandHandler : ICommandHandler<BroadcastAnno
 
         await _unitOfWork.SystemAnnouncements.AddAsync(announcement, cancellationToken);
 
+        var creator = (await _unitOfWork.Users.ListAsync(
+            u => u.Id == actorId,
+            u => new { Name = u.FirstName + " " + u.LastName, u.Email },
+            cancellationToken)).SingleOrDefault();
+
+        await _unitOfWork.AuditLogs.AddAsync(AuditLog.Create(
+            actorId,
+            creator?.Name ?? "Super Admin",
+            creator?.Email ?? string.Empty,
+            AuditActions.AnnouncementBroadcast,
+            AuditTargetTypes.Announcement,
+            announcement.Id,
+            announcement.Title,
+            $"Audience: {announcement.TargetAudience}, Recipients: {recipients.Count}, Email: {announcement.SendEmail}"),
+            cancellationToken);
+
         foreach (var recipientId in recipients)
         {
             await _notificationService.StageAsync(
@@ -148,8 +357,7 @@ public class BroadcastAnnouncementCommandHandler : ICommandHandler<BroadcastAnno
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         await _notificationService.PublishStagedAsync(cancellationToken);
 
-        var creatorName = (await _unitOfWork.Users.ListAsync(
-            u => u.Id == actorId, u => u.FirstName + " " + u.LastName, cancellationToken)).SingleOrDefault();
+        var creatorName = creator?.Name;
 
         return Result<AnnouncementDto>.Success(new AnnouncementDto(
             announcement.Id,

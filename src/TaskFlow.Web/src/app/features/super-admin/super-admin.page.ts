@@ -1,38 +1,85 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { LucideMegaphone, LucideShieldAlert, LucideShieldCheck, LucideSparkles } from '@lucide/angular';
+import {
+  LucideEye,
+  LucideMegaphone,
+  LucideRefreshCw,
+  LucideScrollText,
+  LucideShieldAlert,
+  LucideShieldCheck,
+  LucideSparkles,
+  LucideTrash,
+  LucideUserCheck,
+  LucideUserX,
+  LucideUsers,
+  LucideX,
+} from '@lucide/angular';
 import { finalize } from 'rxjs';
 import { AdminApi } from '../../core/api/admin.api';
 import {
   AdminTeam,
+  AdminTeamDetail,
+  AdminUser,
   AnnouncementAudience,
+  AuditLogEntry,
   SystemAnnouncement,
 } from '../../core/api/models';
+import { AuthStore } from '../../core/auth/auth.store';
 import { ApiError } from '../../core/http/api-error';
 import { DateFmtPipe } from '../../core/i18n/date-fmt.pipe';
 import { TranslationService } from '../../core/i18n/translation.service';
 import { ToastService } from '../../core/toast/toast.service';
 import { StaggerDirective } from '../../shared/motion/stagger.directive';
+import { AppAvatar } from '../../shared/ui/avatar';
 import { AppButton } from '../../shared/ui/button';
 import { ConfirmDialogService } from '../../shared/ui/confirm-dialog';
 import { AppEmptyState } from '../../shared/ui/empty-state';
+import { AppPaginator } from '../../shared/ui/paginator';
 import { AppSkeleton } from '../../shared/ui/skeleton';
 
-type AdminTab = 'teams' | 'announcements';
+type AdminTab = 'teams' | 'users' | 'audit' | 'announcements';
+
+const AUDIT_ACTIONS = [
+  'TeamCreated',
+  'TeamDeleted',
+  'TeamSuspended',
+  'TeamReactivated',
+  'TeamMemberAdded',
+  'TeamMemberRemoved',
+  'TeamRoleChanged',
+  'UserRegistered',
+  'UserDeactivated',
+  'UserReactivated',
+  'UserDeleted',
+  'UserDeletedSelf',
+  'AnnouncementBroadcast',
+] as const;
+
+const AUDIT_TARGET_TYPES = ['Team', 'User', 'Announcement'] as const;
 
 @Component({
   selector: 'app-super-admin-page',
   imports: [
     FormsModule,
     StaggerDirective,
+    AppAvatar,
     AppButton,
+    AppPaginator,
     AppSkeleton,
     AppEmptyState,
     DateFmtPipe,
     LucideShieldCheck,
     LucideShieldAlert,
+    LucideUsers,
+    LucideScrollText,
     LucideMegaphone,
     LucideSparkles,
+    LucideEye,
+    LucideUserX,
+    LucideUserCheck,
+    LucideTrash,
+    LucideX,
+    LucideRefreshCw,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -49,10 +96,10 @@ type AdminTab = 'teams' | 'announcements';
       </div>
 
       <!-- Tabs -->
-      <div class="flex items-center gap-1 mt-6 border-b border-line">
+      <div class="flex items-center gap-1 mt-6 border-b border-line overflow-x-auto">
         <button
           type="button"
-          class="tf-transition flex items-center gap-2 h-10 px-4 text-sm border-b-2 -mb-px cursor-pointer"
+          class="tf-transition flex items-center gap-2 h-10 px-4 text-sm border-b-2 -mb-px whitespace-nowrap cursor-pointer"
           [class.border-flow]="tab() === 'teams'"
           [class.text-ink]="tab() === 'teams'"
           [class.font-bold]="tab() === 'teams'"
@@ -66,7 +113,35 @@ type AdminTab = 'teams' | 'announcements';
 
         <button
           type="button"
-          class="tf-transition flex items-center gap-2 h-10 px-4 text-sm border-b-2 -mb-px cursor-pointer"
+          class="tf-transition flex items-center gap-2 h-10 px-4 text-sm border-b-2 -mb-px whitespace-nowrap cursor-pointer"
+          [class.border-flow]="tab() === 'users'"
+          [class.text-ink]="tab() === 'users'"
+          [class.font-bold]="tab() === 'users'"
+          [class.border-transparent]="tab() !== 'users'"
+          [class.text-slate]="tab() !== 'users'"
+          (click)="switchToUsers()"
+        >
+          <svg lucideUsers class="size-4" [strokeWidth]="1.8" aria-hidden="true"></svg>
+          <span>{{ i18n.t('adminUsersTab') }}</span>
+        </button>
+
+        <button
+          type="button"
+          class="tf-transition flex items-center gap-2 h-10 px-4 text-sm border-b-2 -mb-px whitespace-nowrap cursor-pointer"
+          [class.border-flow]="tab() === 'audit'"
+          [class.text-ink]="tab() === 'audit'"
+          [class.font-bold]="tab() === 'audit'"
+          [class.border-transparent]="tab() !== 'audit'"
+          [class.text-slate]="tab() !== 'audit'"
+          (click)="switchToAudit()"
+        >
+          <svg lucideScrollText class="size-4" [strokeWidth]="1.8" aria-hidden="true"></svg>
+          <span>{{ i18n.t('adminAuditTab') }}</span>
+        </button>
+
+        <button
+          type="button"
+          class="tf-transition flex items-center gap-2 h-10 px-4 text-sm border-b-2 -mb-px whitespace-nowrap cursor-pointer"
           [class.border-flow]="tab() === 'announcements'"
           [class.text-ink]="tab() === 'announcements'"
           [class.font-bold]="tab() === 'announcements'"
@@ -79,13 +154,13 @@ type AdminTab = 'teams' | 'announcements';
         </button>
       </div>
 
-      <!-- Teams Metadata & Suspension -->
+      <!-- Teams Metadata, Creator, Members & Suspension -->
       @if (tab() === 'teams') {
         <div class="mt-6 space-y-4">
           <div class="flex flex-wrap items-center gap-3">
             <input
               type="search"
-              class="tf-transition h-9 px-3 rounded-[var(--radius-control)] bg-panel border border-line text-sm w-full sm:w-64 hover:border-slate/50"
+              class="tf-transition h-9 px-3 rounded-[var(--radius-control)] bg-panel border border-line text-sm w-full sm:w-72 hover:border-slate/50"
               [placeholder]="i18n.t('searchTeams')"
               [ngModel]="search()"
               (ngModelChange)="search.set($event)"
@@ -111,6 +186,7 @@ type AdminTab = 'teams' | 'announcements';
                 <thead class="bg-sunk/60 text-slate text-xs">
                   <tr>
                     <th class="text-start font-bold px-5 py-3">{{ i18n.t('teamName') }}</th>
+                    <th class="text-start font-bold px-4 py-3">{{ i18n.t('createdBy') }}</th>
                     <th class="text-start font-bold px-4 py-3">{{ i18n.t('status') }}</th>
                     <th class="text-start font-bold px-4 py-3">{{ i18n.t('members') }}</th>
                     <th class="text-start font-bold px-4 py-3">{{ i18n.t('tasks') }}</th>
@@ -120,11 +196,21 @@ type AdminTab = 'teams' | 'announcements';
                 </thead>
                 <tbody class="divide-y divide-line">
                   @for (team of filteredTeams(); track team.id) {
-                    <tr>
+                    <tr [class.bg-sunk/30]="selectedTeamId() === team.id">
                       <td class="px-5 py-3.5">
                         <div class="font-bold"><bdi>{{ team.name }}</bdi></div>
                         @if (team.isSuspended && team.suspensionReason) {
                           <div class="text-xs text-heat mt-0.5"><bdi>{{ team.suspensionReason }}</bdi></div>
+                        }
+                      </td>
+                      <td class="px-4 py-3.5">
+                        @if (team.createdByName || team.createdByEmail) {
+                          <div class="font-medium"><bdi>{{ team.createdByName || i18n.t('unknownUser') }}</bdi></div>
+                          @if (team.createdByEmail) {
+                            <div class="text-xs text-slate" dir="ltr"><bdi>{{ team.createdByEmail }}</bdi></div>
+                          }
+                        } @else {
+                          <span class="text-slate text-xs">{{ i18n.t('unknownUser') }}</span>
                         }
                       </td>
                       <td class="px-4 py-3.5">
@@ -145,30 +231,165 @@ type AdminTab = 'teams' | 'announcements';
                         {{ team.createdAt | dateFmt }}
                       </td>
                       <td class="px-5 py-3.5 text-end">
-                        @if (team.isSuspended) {
+                        <div class="inline-flex items-center justify-end gap-2">
                           <app-button
                             variant="quiet"
                             size="sm"
-                            [busy]="busyTeamId() === team.id"
-                            (click)="onReactivate(team)"
+                            [busy]="loadingTeamDetail() && selectedTeamId() === team.id"
+                            (click)="openTeamDetail(team.id)"
                           >
-                            {{ i18n.t('reactivateTeam') }}
+                            <svg lucideEye class="size-3.5" [strokeWidth]="1.8" aria-hidden="true"></svg>
+                            <span>{{ i18n.t('viewDetails') }}</span>
                           </app-button>
-                        } @else {
-                          <app-button
-                            variant="danger"
-                            size="sm"
-                            [busy]="busyTeamId() === team.id"
-                            (click)="openSuspend(team)"
-                          >
-                            {{ i18n.t('suspendTeam') }}
-                          </app-button>
-                        }
+
+                          @if (team.isSuspended) {
+                            <app-button
+                              variant="quiet"
+                              size="sm"
+                              [busy]="busyTeamId() === team.id"
+                              (click)="onReactivate(team)"
+                            >
+                              {{ i18n.t('reactivateTeam') }}
+                            </app-button>
+                          } @else {
+                            <app-button
+                              variant="danger"
+                              size="sm"
+                              [busy]="busyTeamId() === team.id"
+                              (click)="openSuspend(team)"
+                            >
+                              {{ i18n.t('suspendTeam') }}
+                            </app-button>
+                          }
+                        </div>
                       </td>
                     </tr>
                   }
                 </tbody>
               </table>
+            </div>
+          }
+
+          <!-- Team Details & Member Roster -->
+          @if (selectedTeamId()) {
+            <div class="bg-panel border border-line rounded-2xl p-5">
+              <div class="flex items-start justify-between gap-4">
+                <div>
+                  <h2 class="text-base font-bold flex items-center gap-2 flex-wrap">
+                    <span>{{ i18n.t('teamDetailsTitle') }}</span>
+                    @if (selectedTeamDetail(); as detail) {
+                      <span class="text-slate font-normal">— <bdi>{{ detail.name }}</bdi></span>
+                    }
+                  </h2>
+                  @if (selectedTeamDetail(); as detail) {
+                    @if (detail.description) {
+                      <p class="text-sm text-slate mt-1"><bdi>{{ detail.description }}</bdi></p>
+                    }
+                    <div class="flex flex-wrap items-center gap-x-5 gap-y-2 mt-3 text-xs text-slate">
+                      <span>
+                        <strong class="text-ink">{{ i18n.t('createdBy') }}:</strong>
+                        @if (detail.createdByName || detail.createdByEmail) {
+                          <bdi>{{ detail.createdByName || i18n.t('unknownUser') }}</bdi>
+                          @if (detail.createdByEmail) {
+                            (<span dir="ltr">{{ detail.createdByEmail }}</span>)
+                          }
+                        } @else {
+                          {{ i18n.t('unknownUser') }}
+                        }
+                      </span>
+                      <span>
+                        <strong class="text-ink">{{ i18n.t('colJoined') }}:</strong>
+                        {{ detail.createdAt | dateFmt }}
+                      </span>
+                      @if (detail.isSuspended && detail.suspendedByName) {
+                        <span class="text-heat">
+                          <strong>{{ i18n.t('suspendedBy') }}:</strong>
+                          <bdi>{{ detail.suspendedByName }}</bdi>
+                        </span>
+                      }
+                    </div>
+                  }
+                </div>
+                <button
+                  type="button"
+                  class="tf-transition size-8 rounded-lg grid place-items-center text-slate hover:text-ink hover:bg-sunk cursor-pointer"
+                  [attr.aria-label]="i18n.t('close')"
+                  (click)="closeTeamDetail()"
+                >
+                  <svg lucideX class="size-4" [strokeWidth]="2" aria-hidden="true"></svg>
+                </button>
+              </div>
+
+              <div class="mt-5">
+                <h3 class="text-sm font-bold mb-3">
+                  {{ i18n.t('teamMembersList') }}
+                  @if (selectedTeamDetail(); as detail) {
+                    <span class="text-slate font-normal num">({{ i18n.formatNumber(detail.members.length) }})</span>
+                  }
+                </h3>
+
+                @if (loadingTeamDetail()) {
+                  <app-skeleton kind="list" />
+                } @else if (selectedTeamDetail(); as detail) {
+                  @if (detail.members.length === 0) {
+                    <app-empty-state [message]="i18n.t('noMembersYet')" />
+                  } @else {
+                    <div class="border border-line rounded-xl overflow-x-auto">
+                      <table class="w-full text-sm">
+                        <thead class="bg-sunk/60 text-slate text-xs">
+                          <tr>
+                            <th class="text-start font-bold px-4 py-2.5">{{ i18n.t('colName') }}</th>
+                            <th class="text-start font-bold px-4 py-2.5">{{ i18n.t('colRole') }}</th>
+                            <th class="text-start font-bold px-4 py-2.5">{{ i18n.t('status') }}</th>
+                            <th class="text-start font-bold px-4 py-2.5">{{ i18n.t('colJoined') }}</th>
+                          </tr>
+                        </thead>
+                        <tbody class="divide-y divide-line">
+                          @for (member of detail.members; track member.userId) {
+                            <tr>
+                              <td class="px-4 py-3">
+                                <div class="flex items-center gap-2.5">
+                                  <app-avatar [name]="member.fullName" [avatarUrl]="member.avatarUrl" size="md" />
+                                  <div>
+                                    <div class="font-bold flex items-center gap-1.5 flex-wrap">
+                                      <bdi>{{ member.fullName }}</bdi>
+                                      @if (member.isSuperAdmin) {
+                                        <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-flow/15 text-flow">
+                                          {{ i18n.t('superAdminBadge') }}
+                                        </span>
+                                      }
+                                    </div>
+                                    <div class="text-xs text-slate" dir="ltr">{{ member.email }}</div>
+                                  </div>
+                                </div>
+                              </td>
+                              <td class="px-4 py-3">
+                                <span class="px-2 py-0.5 rounded bg-sunk text-xs font-bold">
+                                  {{ roleLabel(member.role) }}
+                                </span>
+                              </td>
+                              <td class="px-4 py-3">
+                                @if (member.isActive) {
+                                  <span class="inline-flex items-center h-6 px-2 rounded-full text-xs font-bold bg-flow/15 text-flow">
+                                    {{ i18n.t('active') }}
+                                  </span>
+                                } @else {
+                                  <span class="inline-flex items-center h-6 px-2 rounded-full text-xs font-bold bg-heat-soft text-heat">
+                                    {{ i18n.t('deactivated') }}
+                                  </span>
+                                }
+                              </td>
+                              <td class="px-4 py-3 text-slate text-xs whitespace-nowrap">
+                                {{ member.joinedAt | dateFmt }}
+                              </td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+                }
+              </div>
             </div>
           }
 
@@ -202,6 +423,255 @@ type AdminTab = 'teams' | 'announcements';
                 </app-button>
               </div>
             </form>
+          }
+        </div>
+      }
+
+      <!-- Users Management -->
+      @if (tab() === 'users') {
+        <div class="mt-6 space-y-4">
+          <div class="flex flex-wrap items-center gap-3">
+            <input
+              type="search"
+              class="tf-transition h-9 px-3 rounded-[var(--radius-control)] bg-panel border border-line text-sm w-full sm:w-72 hover:border-slate/50"
+              [placeholder]="i18n.t('searchUsers')"
+              [ngModel]="userSearch()"
+              (ngModelChange)="onUserSearchChange($event)"
+            />
+            <select
+              class="tf-transition h-9 px-3 rounded-[var(--radius-control)] bg-panel border border-line text-sm hover:border-slate/50"
+              [ngModel]="userStatusFilter()"
+              (ngModelChange)="onUserStatusFilterChange($event)"
+            >
+              <option value="all">{{ i18n.t('filterAll') }}</option>
+              <option value="active">{{ i18n.t('active') }}</option>
+              <option value="inactive">{{ i18n.t('deactivated') }}</option>
+            </select>
+            <app-button variant="quiet" size="sm" [busy]="loadingUsers()" (click)="loadUsers()">
+              <svg lucideRefreshCw class="size-3.5" [strokeWidth]="1.8" aria-hidden="true"></svg>
+              <span>{{ i18n.t('refresh') }}</span>
+            </app-button>
+          </div>
+
+          @if (loadingUsers()) {
+            <app-skeleton kind="list" />
+          } @else if (users().length === 0) {
+            <app-empty-state [message]="i18n.t('noUsersMatchFilter')" />
+          } @else {
+            <div class="bg-panel border border-line rounded-2xl overflow-x-auto">
+              <table class="w-full text-sm">
+                <thead class="bg-sunk/60 text-slate text-xs">
+                  <tr>
+                    <th class="text-start font-bold px-5 py-3">{{ i18n.t('colName') }}</th>
+                    <th class="text-start font-bold px-4 py-3">{{ i18n.t('authMethod') }}</th>
+                    <th class="text-start font-bold px-4 py-3">{{ i18n.t('status') }}</th>
+                    <th class="text-start font-bold px-4 py-3">{{ i18n.t('teamsCountLabel') }}</th>
+                    <th class="text-start font-bold px-4 py-3">{{ i18n.t('createdTeamsLabel') }}</th>
+                    <th class="text-start font-bold px-4 py-3">{{ i18n.t('colJoined') }}</th>
+                    <th class="text-end font-bold px-5 py-3"></th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-line">
+                  @for (user of users(); track user.id) {
+                    <tr>
+                      <td class="px-5 py-3.5">
+                        <div class="flex items-center gap-2.5">
+                          <app-avatar [name]="user.fullName" [avatarUrl]="user.avatarUrl" size="md" />
+                          <div>
+                            <div class="font-bold flex items-center gap-1.5 flex-wrap">
+                              <bdi>{{ user.fullName }}</bdi>
+                              @if (user.isSuperAdmin) {
+                                <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-flow/15 text-flow">
+                                  {{ i18n.t('superAdminBadge') }}
+                                </span>
+                              }
+                              @if (user.id === currentUserId()) {
+                                <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-sunk text-slate">
+                                  {{ i18n.t('youBadge') }}
+                                </span>
+                              }
+                            </div>
+                            <div class="text-xs text-slate" dir="ltr">{{ user.email }}</div>
+                          </div>
+                        </div>
+                      </td>
+                      <td class="px-4 py-3.5 text-xs text-slate whitespace-nowrap">
+                        {{ authLabel(user) }}
+                      </td>
+                      <td class="px-4 py-3.5">
+                        @if (user.isActive) {
+                          <span class="inline-flex items-center h-6 px-2.5 rounded-full text-xs font-bold bg-flow/15 text-flow">
+                            {{ i18n.t('active') }}
+                          </span>
+                        } @else {
+                          <span class="inline-flex items-center h-6 px-2.5 rounded-full text-xs font-bold bg-heat-soft text-heat">
+                            {{ i18n.t('deactivated') }}
+                          </span>
+                        }
+                      </td>
+                      <td class="px-4 py-3.5 num">{{ i18n.formatNumber(user.teamCount) }}</td>
+                      <td class="px-4 py-3.5 num">{{ i18n.formatNumber(user.createdTeamsCount) }}</td>
+                      <td class="px-4 py-3.5 text-slate text-xs whitespace-nowrap">
+                        {{ user.createdAt | dateFmt }}
+                      </td>
+                      <td class="px-5 py-3.5 text-end">
+                        @if (!user.isSuperAdmin && user.id !== currentUserId()) {
+                          <div class="inline-flex items-center justify-end gap-2">
+                            @if (user.isActive) {
+                              <app-button
+                                variant="quiet"
+                                size="sm"
+                                [busy]="busyUserId() === user.id"
+                                (click)="onToggleUserActive(user, false)"
+                              >
+                                <svg lucideUserX class="size-3.5" [strokeWidth]="1.8" aria-hidden="true"></svg>
+                                <span>{{ i18n.t('deactivateUser') }}</span>
+                              </app-button>
+                            } @else {
+                              <app-button
+                                variant="quiet"
+                                size="sm"
+                                [busy]="busyUserId() === user.id"
+                                (click)="onToggleUserActive(user, true)"
+                              >
+                                <svg lucideUserCheck class="size-3.5" [strokeWidth]="1.8" aria-hidden="true"></svg>
+                                <span>{{ i18n.t('reactivateUser') }}</span>
+                              </app-button>
+                            }
+
+                            <app-button
+                              variant="danger"
+                              size="sm"
+                              [busy]="busyUserId() === user.id"
+                              (click)="onDeleteUser(user)"
+                            >
+                              <svg lucideTrash class="size-3.5" [strokeWidth]="1.8" aria-hidden="true"></svg>
+                              <span>{{ i18n.t('deleteUser') }}</span>
+                            </app-button>
+                          </div>
+                        }
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+
+            <app-paginator
+              [pageNumber]="userPage()"
+              [pageSize]="userPageSize()"
+              [totalCount]="userTotal()"
+              [hasPreviousPage]="userPage() > 1"
+              [hasNextPage]="userPage() * userPageSize() < userTotal()"
+              (pageChange)="onUserPageChange($event)"
+              (pageSizeChange)="onUserPageSizeChange($event)"
+            />
+          }
+        </div>
+      }
+
+      <!-- System Audit Log -->
+      @if (tab() === 'audit') {
+        <div class="mt-6 space-y-4">
+          <div class="flex flex-wrap items-center gap-3">
+            <input
+              type="search"
+              class="tf-transition h-9 px-3 rounded-[var(--radius-control)] bg-panel border border-line text-sm w-full sm:w-72 hover:border-slate/50"
+              [placeholder]="i18n.t('searchAuditLogs')"
+              [ngModel]="auditSearch()"
+              (ngModelChange)="onAuditSearchChange($event)"
+            />
+            <select
+              class="tf-transition h-9 px-3 rounded-[var(--radius-control)] bg-panel border border-line text-sm hover:border-slate/50"
+              [ngModel]="auditActionFilter()"
+              (ngModelChange)="onAuditActionFilterChange($event)"
+            >
+              <option value="">{{ i18n.t('allActions') }}</option>
+              @for (action of auditActions; track action) {
+                <option [value]="action">{{ actionLabel(action) }}</option>
+              }
+            </select>
+            <select
+              class="tf-transition h-9 px-3 rounded-[var(--radius-control)] bg-panel border border-line text-sm hover:border-slate/50"
+              [ngModel]="auditTargetFilter()"
+              (ngModelChange)="onAuditTargetFilterChange($event)"
+            >
+              <option value="">{{ i18n.t('allTargets') }}</option>
+              @for (target of auditTargetTypes; track target) {
+                <option [value]="target">{{ targetLabel(target) }}</option>
+              }
+            </select>
+            <app-button variant="quiet" size="sm" [busy]="loadingAudit()" (click)="loadAuditLogs()">
+              <svg lucideRefreshCw class="size-3.5" [strokeWidth]="1.8" aria-hidden="true"></svg>
+              <span>{{ i18n.t('refresh') }}</span>
+            </app-button>
+          </div>
+
+          @if (loadingAudit()) {
+            <app-skeleton kind="list" />
+          } @else if (auditLogs().length === 0) {
+            <app-empty-state [message]="i18n.t('noAuditLogsYet')" />
+          } @else {
+            <div class="bg-panel border border-line rounded-2xl overflow-x-auto">
+              <table class="w-full text-sm">
+                <thead class="bg-sunk/60 text-slate text-xs">
+                  <tr>
+                    <th class="text-start font-bold px-5 py-3">{{ i18n.t('colTimestamp') }}</th>
+                    <th class="text-start font-bold px-4 py-3">{{ i18n.t('colAction') }}</th>
+                    <th class="text-start font-bold px-4 py-3">{{ i18n.t('colActor') }}</th>
+                    <th class="text-start font-bold px-4 py-3">{{ i18n.t('colTarget') }}</th>
+                    <th class="text-start font-bold px-5 py-3">{{ i18n.t('colDetails') }}</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-line">
+                  @for (log of auditLogs(); track log.id) {
+                    <tr>
+                      <td class="px-5 py-3 text-slate text-xs whitespace-nowrap">
+                        {{ log.createdAt | dateFmt }}
+                      </td>
+                      <td class="px-4 py-3 whitespace-nowrap">
+                        <span [class]="actionBadgeClass(log.action)">
+                          {{ actionLabel(log.action) }}
+                        </span>
+                      </td>
+                      <td class="px-4 py-3">
+                        <div class="font-medium"><bdi>{{ log.actorName }}</bdi></div>
+                        @if (log.actorEmail) {
+                          <div class="text-xs text-slate" dir="ltr">{{ log.actorEmail }}</div>
+                        }
+                      </td>
+                      <td class="px-4 py-3">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                          <span class="px-1.5 py-0.5 rounded bg-sunk text-[11px] font-bold text-slate">
+                            {{ targetLabel(log.targetType) }}
+                          </span>
+                          @if (log.targetLabel) {
+                            <span class="font-medium"><bdi>{{ log.targetLabel }}</bdi></span>
+                          }
+                        </div>
+                      </td>
+                      <td class="px-5 py-3 text-xs text-slate max-w-xs">
+                        @if (log.details) {
+                          <bdi>{{ log.details }}</bdi>
+                        } @else {
+                          <span>—</span>
+                        }
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+
+            <app-paginator
+              [pageNumber]="auditPage()"
+              [pageSize]="auditPageSize()"
+              [totalCount]="auditTotal()"
+              [hasPreviousPage]="auditPage() > 1"
+              [hasNextPage]="auditPage() * auditPageSize() < auditTotal()"
+              (pageChange)="onAuditPageChange($event)"
+              (pageSizeChange)="onAuditPageSizeChange($event)"
+            />
           }
         </div>
       }
@@ -313,11 +783,18 @@ type AdminTab = 'teams' | 'announcements';
 })
 export class SuperAdminPage {
   private readonly adminApi = inject(AdminApi);
+  private readonly auth = inject(AuthStore);
   private readonly toast = inject(ToastService);
   private readonly confirm = inject(ConfirmDialogService);
   protected readonly i18n = inject(TranslationService);
 
+  protected readonly auditActions = AUDIT_ACTIONS;
+  protected readonly auditTargetTypes = AUDIT_TARGET_TYPES;
+
+  protected readonly currentUserId = computed(() => this.auth.user()?.id ?? null);
   protected readonly tab = signal<AdminTab>('teams');
+
+  // Teams state
   protected readonly teams = signal<AdminTeam[]>([]);
   protected readonly loadingTeams = signal(true);
   protected readonly search = signal('');
@@ -325,7 +802,33 @@ export class SuperAdminPage {
   protected readonly busyTeamId = signal<string | null>(null);
   protected readonly suspendTarget = signal<AdminTeam | null>(null);
   protected suspendReason = '';
+  protected readonly selectedTeamId = signal<string | null>(null);
+  protected readonly selectedTeamDetail = signal<AdminTeamDetail | null>(null);
+  protected readonly loadingTeamDetail = signal(false);
 
+  // Users state
+  protected readonly users = signal<AdminUser[]>([]);
+  protected readonly loadingUsers = signal(false);
+  protected readonly usersLoaded = signal(false);
+  protected readonly userSearch = signal('');
+  protected readonly userStatusFilter = signal<'all' | 'active' | 'inactive'>('all');
+  protected readonly userPage = signal(1);
+  protected readonly userPageSize = signal(20);
+  protected readonly userTotal = signal(0);
+  protected readonly busyUserId = signal<string | null>(null);
+
+  // Audit logs state
+  protected readonly auditLogs = signal<AuditLogEntry[]>([]);
+  protected readonly loadingAudit = signal(false);
+  protected readonly auditStale = signal(true);
+  protected readonly auditSearch = signal('');
+  protected readonly auditActionFilter = signal('');
+  protected readonly auditTargetFilter = signal('');
+  protected readonly auditPage = signal(1);
+  protected readonly auditPageSize = signal(20);
+  protected readonly auditTotal = signal(0);
+
+  // Announcements state
   protected readonly announcements = signal<SystemAnnouncement[]>([]);
   protected readonly loadingAnnouncements = signal(false);
   protected readonly sendingAnnouncement = signal(false);
@@ -340,7 +843,12 @@ export class SuperAdminPage {
     return this.teams().filter((t) => {
       if (filter === 'active' && t.isSuspended) return false;
       if (filter === 'suspended' && !t.isSuspended) return false;
-      if (q && !t.name.toLowerCase().includes(q)) return false;
+      if (q) {
+        const matchesName = t.name.toLowerCase().includes(q);
+        const matchesCreator = (t.createdByName ?? '').toLowerCase().includes(q);
+        const matchesEmail = (t.createdByEmail ?? '').toLowerCase().includes(q);
+        if (!matchesName && !matchesCreator && !matchesEmail) return false;
+      }
       return true;
     });
   });
@@ -360,6 +868,206 @@ export class SuperAdminPage {
           this.toast.error(err instanceof ApiError ? err.detail : this.i18n.t('genericError'));
         },
       });
+  }
+
+  protected openTeamDetail(teamId: string): void {
+    if (this.selectedTeamId() === teamId && this.selectedTeamDetail()) {
+      this.closeTeamDetail();
+      return;
+    }
+
+    this.selectedTeamId.set(teamId);
+    this.selectedTeamDetail.set(null);
+    this.loadingTeamDetail.set(true);
+    this.adminApi
+      .getTeamDetail(teamId)
+      .pipe(finalize(() => this.loadingTeamDetail.set(false)))
+      .subscribe({
+        next: (detail) => this.selectedTeamDetail.set(detail),
+        error: (err: unknown) => {
+          this.selectedTeamId.set(null);
+          this.toast.error(err instanceof ApiError ? err.detail : this.i18n.t('genericError'));
+        },
+      });
+  }
+
+  protected closeTeamDetail(): void {
+    this.selectedTeamId.set(null);
+    this.selectedTeamDetail.set(null);
+  }
+
+  protected switchToUsers(): void {
+    this.tab.set('users');
+    if (!this.usersLoaded()) {
+      this.loadUsers();
+    }
+  }
+
+  protected loadUsers(): void {
+    this.loadingUsers.set(true);
+    const filter = this.userStatusFilter();
+    this.adminApi
+      .getUsers({
+        search: this.userSearch(),
+        isActive: filter === 'all' ? undefined : filter === 'active',
+        page: this.userPage(),
+        pageSize: this.userPageSize(),
+      })
+      .pipe(finalize(() => this.loadingUsers.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.users.set(res.items);
+          this.userTotal.set(res.totalCount);
+          this.usersLoaded.set(true);
+        },
+        error: (err: unknown) => {
+          this.toast.error(err instanceof ApiError ? err.detail : this.i18n.t('genericError'));
+        },
+      });
+  }
+
+  protected onUserSearchChange(value: string): void {
+    this.userSearch.set(value);
+    this.userPage.set(1);
+    this.loadUsers();
+  }
+
+  protected onUserStatusFilterChange(value: 'all' | 'active' | 'inactive'): void {
+    this.userStatusFilter.set(value);
+    this.userPage.set(1);
+    this.loadUsers();
+  }
+
+  protected onUserPageChange(page: number): void {
+    this.userPage.set(page);
+    this.loadUsers();
+  }
+
+  protected onUserPageSizeChange(size: number): void {
+    this.userPageSize.set(size);
+    this.userPage.set(1);
+    this.loadUsers();
+  }
+
+  protected async onToggleUserActive(user: AdminUser, isActive: boolean): Promise<void> {
+    const ok = await this.confirm.confirm(
+      isActive
+        ? {
+            title: this.i18n.dict().reactivateUserTitle(user.fullName),
+            confirmLabel: this.i18n.t('reactivateUser'),
+          }
+        : {
+            title: this.i18n.dict().deactivateUserTitle(user.fullName),
+            body: this.i18n.t('deactivateUserBody'),
+            confirmLabel: this.i18n.t('deactivateUser'),
+            danger: true,
+          },
+    );
+    if (!ok) return;
+
+    this.busyUserId.set(user.id);
+    this.adminApi
+      .setUserActive(user.id, isActive)
+      .pipe(finalize(() => this.busyUserId.set(null)))
+      .subscribe({
+        next: (updated) => {
+          this.users.update((list) => list.map((u) => (u.id === updated.id ? updated : u)));
+          this.auditStale.set(true);
+          this.refreshOpenTeamDetailIfLoaded();
+          this.toast.info(
+            isActive ? this.i18n.t('userReactivatedToast') : this.i18n.t('userDeactivatedToast'),
+          );
+        },
+        error: (err: unknown) => {
+          this.toast.error(err instanceof ApiError ? err.detail : this.i18n.t('genericError'));
+        },
+      });
+  }
+
+  protected async onDeleteUser(user: AdminUser): Promise<void> {
+    const ok = await this.confirm.confirm({
+      title: this.i18n.dict().deleteUserTitle(user.fullName),
+      body: this.i18n.t('deleteUserBody'),
+      confirmLabel: this.i18n.t('deleteUser'),
+      danger: true,
+    });
+    if (!ok) return;
+
+    this.busyUserId.set(user.id);
+    this.adminApi
+      .deleteUser(user.id)
+      .pipe(finalize(() => this.busyUserId.set(null)))
+      .subscribe({
+        next: () => {
+          this.auditStale.set(true);
+          this.loadUsers();
+          this.loadTeams();
+          this.refreshOpenTeamDetailIfLoaded();
+          this.toast.info(this.i18n.t('userDeletedToast'));
+        },
+        error: (err: unknown) => {
+          this.toast.error(err instanceof ApiError ? err.detail : this.i18n.t('genericError'));
+        },
+      });
+  }
+
+  protected switchToAudit(): void {
+    this.tab.set('audit');
+    if (this.auditStale()) {
+      this.loadAuditLogs();
+    }
+  }
+
+  protected loadAuditLogs(): void {
+    this.loadingAudit.set(true);
+    this.adminApi
+      .getAuditLogs({
+        action: this.auditActionFilter(),
+        targetType: this.auditTargetFilter(),
+        search: this.auditSearch(),
+        page: this.auditPage(),
+        pageSize: this.auditPageSize(),
+      })
+      .pipe(finalize(() => this.loadingAudit.set(false)))
+      .subscribe({
+        next: (res) => {
+          this.auditLogs.set(res.items);
+          this.auditTotal.set(res.totalCount);
+          this.auditStale.set(false);
+        },
+        error: (err: unknown) => {
+          this.toast.error(err instanceof ApiError ? err.detail : this.i18n.t('genericError'));
+        },
+      });
+  }
+
+  protected onAuditSearchChange(value: string): void {
+    this.auditSearch.set(value);
+    this.auditPage.set(1);
+    this.loadAuditLogs();
+  }
+
+  protected onAuditActionFilterChange(value: string): void {
+    this.auditActionFilter.set(value);
+    this.auditPage.set(1);
+    this.loadAuditLogs();
+  }
+
+  protected onAuditTargetFilterChange(value: string): void {
+    this.auditTargetFilter.set(value);
+    this.auditPage.set(1);
+    this.loadAuditLogs();
+  }
+
+  protected onAuditPageChange(page: number): void {
+    this.auditPage.set(page);
+    this.loadAuditLogs();
+  }
+
+  protected onAuditPageSizeChange(size: number): void {
+    this.auditPageSize.set(size);
+    this.auditPage.set(1);
+    this.loadAuditLogs();
   }
 
   protected switchToAnnouncements(): void {
@@ -401,6 +1109,8 @@ export class SuperAdminPage {
         next: (updated) => {
           this.teams.update((list) => list.map((t) => (t.id === updated.id ? updated : t)));
           this.suspendTarget.set(null);
+          this.auditStale.set(true);
+          this.refreshOpenTeamDetailIfLoaded();
           this.toast.info(this.i18n.t('teamSuspendedToast'));
         },
         error: (err: unknown) => {
@@ -423,6 +1133,8 @@ export class SuperAdminPage {
       .subscribe({
         next: (updated) => {
           this.teams.update((list) => list.map((t) => (t.id === updated.id ? updated : t)));
+          this.auditStale.set(true);
+          this.refreshOpenTeamDetailIfLoaded();
           this.toast.info(this.i18n.t('teamReactivatedToast'));
         },
         error: (err: unknown) => {
@@ -459,11 +1171,63 @@ export class SuperAdminPage {
           this.annTitle = '';
           this.annMessage = '';
           this.annSendEmail = false;
+          this.auditStale.set(true);
           this.toast.info(this.i18n.dict().announcementSent(created.recipientCount));
         },
         error: (err: unknown) => {
           this.toast.error(err instanceof ApiError ? err.detail : this.i18n.t('genericError'));
         },
       });
+  }
+
+  protected authLabel(user: AdminUser): string {
+    if (user.hasPassword && user.hasGoogle) return this.i18n.t('authBoth');
+    if (user.hasGoogle) return this.i18n.t('authGoogle');
+    return this.i18n.t('authPassword');
+  }
+
+  protected roleLabel(role: string): string {
+    if (role === 'Admin') return this.i18n.t('roleAdmin');
+    if (role === 'Manager') return this.i18n.t('roleManager');
+    return this.i18n.t('roleMember');
+  }
+
+  protected actionLabel(action: string): string {
+    return this.i18n.dict().auditActionLabel(action);
+  }
+
+  protected targetLabel(targetType: string): string {
+    return this.i18n.dict().auditTargetLabel(targetType);
+  }
+
+  protected actionBadgeClass(action: string): string {
+    if (
+      action === 'TeamSuspended' ||
+      action === 'TeamDeleted' ||
+      action === 'UserDeactivated' ||
+      action === 'UserDeleted' ||
+      action === 'UserDeletedSelf' ||
+      action === 'TeamMemberRemoved'
+    ) {
+      return 'inline-flex items-center h-6 px-2 rounded-full text-xs font-bold bg-heat-soft text-heat';
+    }
+    if (
+      action === 'TeamCreated' ||
+      action === 'TeamReactivated' ||
+      action === 'UserRegistered' ||
+      action === 'UserReactivated'
+    ) {
+      return 'inline-flex items-center h-6 px-2 rounded-full text-xs font-bold bg-flow/15 text-flow';
+    }
+    return 'inline-flex items-center h-6 px-2 rounded-full text-xs font-bold bg-sunk text-ink';
+  }
+
+  private refreshOpenTeamDetailIfLoaded(): void {
+    const id = this.selectedTeamId();
+    if (!id) return;
+    this.adminApi.getTeamDetail(id).subscribe({
+      next: (detail) => this.selectedTeamDetail.set(detail),
+      error: () => this.closeTeamDetail(),
+    });
   }
 }

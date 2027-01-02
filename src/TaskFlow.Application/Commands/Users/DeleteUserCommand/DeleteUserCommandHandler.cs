@@ -1,6 +1,7 @@
 ﻿using TaskFlow.Application.Common;
 using TaskFlow.Application.Common.Interfaces;
 using TaskFlow.Application.Common.Results;
+using TaskFlow.Domain.Entities;
 using TaskFlow.Domain.Enums;
 using TaskFlow.Domain.Interfaces;
 
@@ -37,9 +38,22 @@ public class DeleteUserCommandHandler : ICommandHandler<DeleteUserCommand, Resul
 
         var hasCreatedTasks = await _unitOfWork.TasksItems
             .AnyAsync(t => t.CreatedByUserId == command.UserId, cancellationToken);
-
         if (hasCreatedTasks)
             return Result<bool>.Conflict("Cannot delete user with created tasks");
+
+        var hasComments = await _unitOfWork.Comments
+            .AnyAsync(c => c.UserId == command.UserId, cancellationToken);
+        if (hasComments)
+            return Result<bool>.Conflict("Cannot delete user with comments");
+
+        await _unitOfWork.AuditLogs.AddAsync(AuditLog.Create(
+            user.Id,
+            user.FullName,
+            user.Email,
+            AuditActions.UserDeletedSelf,
+            AuditTargetTypes.User,
+            user.Id,
+            $"{user.FullName} ({user.Email})"), cancellationToken);
 
         await _unitOfWork.Users.DeleteAsync(user, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
