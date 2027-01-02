@@ -457,7 +457,7 @@ export class AppShell {
     this.accountOpen.set(false);
     this.teamMenuOpen.set(next);
     if (next) {
-      this.teamContext.loadMyTeams().subscribe();
+      this.teamContext.loadMyTeams(false).subscribe();
     }
   }
 

@@ -33,6 +33,13 @@ public class TaskItemConfiguration : IEntityTypeConfiguration<TaskItem>
         builder.Property(t => t.Position).HasDefaultValue(0);
         builder.HasIndex(t => new { t.TeamId, t.Status, t.Position });
 
+        builder.HasIndex(t => new { t.TeamId, t.DueDate })
+            .HasFilter("due_date IS NOT NULL AND status <> 'Done'")
+            .HasDatabaseName("ix_tasks_team_due_date_open");
+        builder.HasIndex(t => t.DueDate)
+            .HasFilter("due_date IS NOT NULL AND status <> 'Done'")
+            .HasDatabaseName("ix_tasks_due_date_open");
+
         builder.HasMany(t => t.Comments)
             .WithOne(t => t.Task)
             .HasForeignKey(t => t.TaskId)

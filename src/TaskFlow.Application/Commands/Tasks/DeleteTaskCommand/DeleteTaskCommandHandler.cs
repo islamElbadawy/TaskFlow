@@ -11,11 +11,16 @@ public class DeleteTaskCommandHandler : ICommandHandler<DeleteTaskCommand, Resul
 {
     private readonly IUnitOfWork _unitOfWork;
     private readonly ICurrentUserService _currentUserService;
+    private readonly IMediaStorage _mediaStorage;
 
-    public DeleteTaskCommandHandler(IUnitOfWork unitOfWork, ICurrentUserService currentUserService)
+    public DeleteTaskCommandHandler(
+        IUnitOfWork unitOfWork,
+        ICurrentUserService currentUserService,
+        IMediaStorage mediaStorage)
     {
         _unitOfWork = unitOfWork;
         _currentUserService = currentUserService;
+        _mediaStorage = mediaStorage;
     }
 
     public async Task<Result<DeletedTaskInfo>> HandleAsync(DeleteTaskCommand command, CancellationToken cancellationToken)
@@ -36,10 +41,30 @@ public class DeleteTaskCommandHandler : ICommandHandler<DeleteTaskCommand, Resul
         if (!task.CanBeDeletedBy(actorId, access.Value.Role))
             return Result<DeletedTaskInfo>.Forbidden("Only the task's creator or a team Admin can delete this task.");
 
+        var mediaAssets = await _unitOfWork.MediaAssets.ListAsync(
+            m => m.TaskId == task.Id,
+            m => new { m.StorageKey, m.ThumbStorageKey, m.PendingTempPath, m.Sha256 },
+            cancellationToken);
+
         var info = new DeletedTaskInfo(task.TeamId, task.Id, task.CreatedByUserId, task.AssignedToUserId);
 
         await _unitOfWork.TasksItems.DeleteAsync(task, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        foreach (var asset in mediaAssets)
+        {
+            await _mediaStorage.TryDeleteRawTempAsync(asset.PendingTempPath, CancellationToken.None);
+            if (!string.IsNullOrEmpty(asset.Sha256))
+            {
+                var otherRefs = await _unitOfWork.MediaAssets.CountAsync(
+                    a => a.Sha256 == asset.Sha256, CancellationToken.None);
+                if (otherRefs == 0)
+                {
+                    await _mediaStorage.DeleteObjectIfExistsAsync(asset.StorageKey, CancellationToken.None);
+                    await _mediaStorage.DeleteObjectIfExistsAsync(asset.ThumbStorageKey, CancellationToken.None);
+                }
+            }
+        }
 
         return Result<DeletedTaskInfo>.Success(info);
     }

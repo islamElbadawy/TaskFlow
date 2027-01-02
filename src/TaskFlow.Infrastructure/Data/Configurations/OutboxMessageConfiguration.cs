@@ -37,5 +37,13 @@ public class OutboxMessageConfiguration : IEntityTypeConfiguration<OutboxMessage
 
         builder.HasIndex(m => new { m.RecipientUserId, m.Channel, m.Status })
             .HasDatabaseName("ix_outbox_messages_recipient_channel_status");
+
+        builder.HasIndex(m => new { m.UpdatedAt, m.CreatedAt })
+            .HasFilter("status = 'Processing'")
+            .HasDatabaseName("ix_outbox_messages_processing_stuck");
+
+        builder.HasIndex(m => m.ProcessedAt)
+            .HasFilter("status = 'Sent' AND processed_at IS NOT NULL")
+            .HasDatabaseName("ix_outbox_messages_sent_processed_at");
     }
 }

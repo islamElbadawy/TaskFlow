@@ -72,16 +72,27 @@ public sealed class DeadlineReminderService
             n => new { TaskId = n.RelatedTaskId!.Value, n.UserId, n.CreatedAt },
             cancellationToken);
 
+        var sentByTaskAndUser = sent
+            .GroupBy(s => (s.TaskId, s.UserId))
+            .ToDictionary(g => g.Key, g => g.Max(x => x.CreatedAt));
+
         var toRemind = candidates
-            .Where(c => !sent.Any(s => s.TaskId == c.Id && s.UserId == c.AssigneeId && s.CreatedAt >= c.DueDate - window))
+            .Where(c => !sentByTaskAndUser.TryGetValue((c.Id, c.AssigneeId), out var lastSentAt) ||
+                        lastSentAt < c.DueDate - window)
             .ToList();
         if (toRemind.Count == 0)
             return [];
 
-        foreach (var task in toRemind)
-            await _notificationService.StageAsync(task.AssigneeId, NotificationType.DeadlineApproaching,
-                $"\"{task.Title}\" is due {DueIn(task.DueDate - now)}", task.Id, cancellationToken, task.TeamId);
+        var batch = toRemind
+            .Select(task => new NotificationStageItem(
+                task.AssigneeId,
+                NotificationType.DeadlineApproaching,
+                $"\"{task.Title}\" is due {DueIn(task.DueDate - now)}",
+                task.Id,
+                task.TeamId))
+            .ToList();
 
+        await _notificationService.StageBatchAsync(batch, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         await _notificationService.PublishStagedAsync(cancellationToken);
 

@@ -82,20 +82,32 @@ public sealed class TaskNotifications
         NotifyAsync(targetUserId, actorId, null, teamId, NotificationType.TeamRoleChanged,
             actor => $"{actor} changed your role in \"{teamName}\" to {newRole}", cancellationToken);
 
-    public async Task TeamSuspendedAsync(Guid teamId, string teamName, string reason,
+    public Task TeamSuspendedAsync(Guid teamId, string teamName, string reason,
         IEnumerable<Guid> recipientIds, CancellationToken cancellationToken)
     {
-        foreach (var recipientId in recipientIds.Distinct())
-            await _notificationService.StageAsync(recipientId, NotificationType.TeamSuspended,
-                $"Team \"{teamName}\" was suspended: {reason}", null, cancellationToken, teamId);
+        var items = recipientIds.Distinct()
+            .Select(recipientId => new NotificationStageItem(
+                recipientId,
+                NotificationType.TeamSuspended,
+                $"Team \"{teamName}\" was suspended: {reason}",
+                RelatedTaskId: null,
+                RelatedTeamId: teamId))
+            .ToList();
+        return _notificationService.StageBatchAsync(items, cancellationToken);
     }
 
-    public async Task TeamReactivatedAsync(Guid teamId, string teamName,
+    public Task TeamReactivatedAsync(Guid teamId, string teamName,
         IEnumerable<Guid> recipientIds, CancellationToken cancellationToken)
     {
-        foreach (var recipientId in recipientIds.Distinct())
-            await _notificationService.StageAsync(recipientId, NotificationType.TeamReactivated,
-                $"Team \"{teamName}\" has been reactivated", null, cancellationToken, teamId);
+        var items = recipientIds.Distinct()
+            .Select(recipientId => new NotificationStageItem(
+                recipientId,
+                NotificationType.TeamReactivated,
+                $"Team \"{teamName}\" has been reactivated",
+                RelatedTaskId: null,
+                RelatedTeamId: teamId))
+            .ToList();
+        return _notificationService.StageBatchAsync(items, cancellationToken);
     }
 
     /// <summary>Pushes what was staged. Call after SaveChanges succeeded.</summary>

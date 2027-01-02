@@ -14,6 +14,8 @@ export class TeamContextStore {
   private readonly _loadingTeam = signal(false);
   private readonly _teamErrorStatus = signal<number | null>(null);
   private readonly _teamError = signal<string | null>(null);
+  private lastMyTeamsLoadedAt = 0;
+  private static readonly MY_TEAMS_TTL_MS = 30_000;
 
   readonly myTeams = this._myTeams.asReadonly();
   readonly activeTeam = this._activeTeam.asReadonly();
@@ -25,9 +27,15 @@ export class TeamContextStore {
   readonly teamErrorStatus = this._teamErrorStatus.asReadonly();
   readonly teamError = this._teamError.asReadonly();
 
-  loadMyTeams(): Observable<TeamSummary[]> {
+  loadMyTeams(force = true): Observable<TeamSummary[]> {
+    if (!force && this._myTeams().length > 0 && Date.now() - this.lastMyTeamsLoadedAt < TeamContextStore.MY_TEAMS_TTL_MS) {
+      return of(this._myTeams());
+    }
     return this.teamsApi.listMine().pipe(
-      tap((teams) => this._myTeams.set(teams)),
+      tap((teams) => {
+        this._myTeams.set(teams);
+        this.lastMyTeamsLoadedAt = Date.now();
+      }),
       catchError(() => of(this._myTeams())),
     );
   }
@@ -89,6 +97,7 @@ export class TeamContextStore {
 
   reset(): void {
     this._myTeams.set([]);
+    this.lastMyTeamsLoadedAt = 0;
     this.clearActiveTeam();
   }
 }

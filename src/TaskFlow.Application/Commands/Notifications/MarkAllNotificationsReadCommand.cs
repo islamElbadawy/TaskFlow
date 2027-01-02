@@ -26,15 +26,7 @@ public class MarkAllNotificationsReadCommandHandler : ICommandHandler<MarkAllNot
         if (_currentUserService.UserId is not { } userId)
             return Result<int>.Unauthorized(CurrentUserExtensions.NoActorMessage);
 
-        var unread = (await _unitOfWork.Notifications.FindAsync(n => n.UserId == userId && !n.IsRead, cancellationToken))
-            .ToList();
-        if (unread.Count == 0)
-            return Result<int>.Success(0);
-
-        foreach (var notification in unread)
-            notification.MarkAsRead();
-
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
-        return Result<int>.Success(unread.Count);
+        var updated = await _unitOfWork.MarkAllNotificationsReadAsync(userId, cancellationToken);
+        return Result<int>.Success(updated);
     }
 }

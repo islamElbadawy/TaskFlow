@@ -18,8 +18,14 @@ public class NotificationConfiguration: IEntityTypeConfiguration<Notification>
             .HasConversion<string>()
             .HasMaxLength(20);
 
-        // "My unread notifications".
-        builder.HasIndex(n => new { n.UserId, n.IsRead });
+        // "My unread notifications" and newest-first feed ordering.
+        builder.HasIndex(n => new { n.UserId, n.IsRead, n.CreatedAt })
+            .IsDescending(false, false, true)
+            .HasDatabaseName("ix_notifications_user_is_read_created_at");
+
+        builder.HasIndex(n => new { n.UserId, n.CreatedAt })
+            .IsDescending(false, true)
+            .HasDatabaseName("ix_notifications_user_created_at");
 
         builder.HasOne(n => n.User)
             .WithMany(u => u.Notifications)

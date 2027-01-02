@@ -52,12 +52,16 @@ public class MoveTaskCommandHandler : ICommandHandler<MoveTaskCommand, Result<Ta
 
         var previousStatus = task.Status;
 
-        // Strictly scoped to task.TeamId so column ordering never leaks across teams.
-        var others = (await _unitOfWork.TasksItems.FindAsync(
-            t => t.TeamId == task.TeamId && t.Id != task.Id && (t.Status == status || t.Status == previousStatus),
-            cancellationToken)).ToList();
+        // Project only lightweight ordering columns for the target column; normal drags update a single row.
+        var target = (await _unitOfWork.TasksItems.ListAsync(
+                t => t.TeamId == task.TeamId && t.Status == status && t.Id != task.Id,
+                t => new { t.Id, t.Position, t.CreatedAt },
+                cancellationToken))
+            .OrderBy(t => t.Position)
+            .ThenBy(t => t.CreatedAt)
+            .ThenBy(t => t.Id)
+            .ToList();
 
-        var target = others.Where(t => t.Status == status).InBoardOrder();
         var index = target.Count;
         if (command.BeforeTaskId is { } beforeId)
         {
@@ -66,14 +70,57 @@ public class MoveTaskCommandHandler : ICommandHandler<MoveTaskCommand, Result<Ta
                 return Result<TaskDto>.Validation($"beforeTaskId must be a task in the {status} column");
         }
 
-        target.Insert(index, task);
-        task.MoveTo(status, index);
-        target.Renumber();
+        int? computedPosition = null;
+        if (target.Count == 0)
+        {
+            computedPosition = 0;
+        }
+        else if (index == target.Count)
+        {
+            var next = (long)target[^1].Position + TaskPositions.PositionStep;
+            if (next <= int.MaxValue)
+                computedPosition = (int)next;
+        }
+        else if (index == 0)
+        {
+            var prev = (long)target[0].Position - TaskPositions.PositionStep;
+            if (prev >= int.MinValue)
+                computedPosition = (int)prev;
+        }
+        else
+        {
+            var prev = (long)target[index - 1].Position;
+            var next = (long)target[index].Position;
+            if (next - prev > 1)
+                computedPosition = (int)(prev + (next - prev) / 2);
+        }
+
+        if (computedPosition is { } pos)
+        {
+            task.MoveTo(status, pos);
+        }
+        else
+        {
+            // Adjacent gap exhausted or int range hit: rebalance only the target column with sparse gaps.
+            var targetEntities = (await _unitOfWork.TasksItems.FindAsync(
+                t => t.TeamId == task.TeamId && t.Status == status && t.Id != task.Id,
+                cancellationToken)).InBoardOrder();
+
+            var insertIndex = targetEntities.Count;
+            if (command.BeforeTaskId is { } beforeEntityId)
+            {
+                insertIndex = targetEntities.FindIndex(t => t.Id == beforeEntityId);
+                if (insertIndex < 0)
+                    return Result<TaskDto>.Validation($"beforeTaskId must be a task in the {status} column");
+            }
+
+            targetEntities.Insert(insertIndex, task);
+            task.MoveTo(status, insertIndex);
+            targetEntities.RenumberSparse();
+        }
 
         if (status != previousStatus)
         {
-            others.Where(t => t.Status == previousStatus).InBoardOrder().Renumber();
-
             var actorName = (await _unitOfWork.Users.ListAsync(
                 u => u.Id == actorId, u => u.FirstName + " " + u.LastName, cancellationToken)).SingleOrDefault() ?? "Unknown";
             await _unitOfWork.TaskActivities.AddAsync(TaskActivity.Create(

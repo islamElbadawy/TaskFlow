@@ -21,13 +21,22 @@ public static class DependencyInjection
         // Database (PostgreSQL). The connection string's password comes from user-secrets / environment.
         var connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? throw new InvalidOperationException("ConnectionStrings:DefaultConnection is not configured.");
-        services.AddDbContext<ApplicationDbContext>(options => ApplicationDbContext.Configure(options, connectionString));
+        services.AddDbContextPool<ApplicationDbContext>(
+            options => ApplicationDbContext.Configure(options, connectionString),
+            poolSize: 128);
 
 
-        // Repository pattern
+        // Repository pattern & SQL-aggregated read store
         services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
         services.AddScoped<IUnitOfWork, UnitOfWork>();
+        services.AddScoped<IDashboardReadStore, Data.Queries.DashboardReadStore>();
         services.AddScoped<IJwtService, JwtService>();
+
+        // In-memory auth check cache (short TTL + immediate invalidation on revocation/deactivation)
+        services.AddMemoryCache();
+        services.AddOptions<AuthCacheSettings>()
+            .BindConfiguration(AuthCacheSettings.SectionName);
+        services.AddSingleton<IUserAuthCache, MemoryUserAuthCache>();
 
         // Services
         services.AddScoped<IPasswordService, PasswordService>();

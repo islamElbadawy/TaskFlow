@@ -62,7 +62,8 @@ public class MediaController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var isThumb = !string.Equals(size, "full", StringComparison.OrdinalIgnoreCase);
-        var result = await _mediaService.ResolveAvatarContentAsync(id, isThumb, cancellationToken);
+        var ifNoneMatch = Request.Headers.IfNoneMatch.ToString();
+        var result = await _mediaService.ResolveAvatarContentAsync(id, isThumb, ifNoneMatch, cancellationToken);
         if (!result.IsSuccess)
             return this.ToActionResult(result);
 
@@ -72,7 +73,7 @@ public class MediaController : ControllerBase
         {
             Response.Headers.CacheControl = "public, max-age=31536000, immutable";
             Response.Headers.ETag = content.ETag;
-            if (Request.Headers.IfNoneMatch.Any(v => string.Equals(v, content.ETag, StringComparison.Ordinal)))
+            if (content.IsNotModified)
                 return StatusCode(StatusCodes.Status304NotModified);
         }
         else
@@ -80,6 +81,6 @@ public class MediaController : ControllerBase
             Response.Headers.CacheControl = "no-store";
         }
 
-        return File(content.Bytes, content.ContentType);
+        return File(content.ContentStream!, content.ContentType, enableRangeProcessing: true);
     }
 }

@@ -71,8 +71,9 @@ public class TaskAttachmentsController : ControllerBase
             return this.Problem(ErrorType.Unauthorized, "The access token does not identify a user.");
 
         var isThumb = string.Equals(size, "thumb", StringComparison.OrdinalIgnoreCase);
+        var ifNoneMatch = Request.Headers.IfNoneMatch.ToString();
         var result = await _mediaService.ResolveTaskAttachmentContentAsync(
-            teamId, taskId, attachmentId, userId.Value, isThumb, cancellationToken);
+            teamId, taskId, attachmentId, userId.Value, isThumb, ifNoneMatch, cancellationToken);
         if (!result.IsSuccess)
             return this.ToActionResult(result);
 
@@ -82,7 +83,7 @@ public class TaskAttachmentsController : ControllerBase
         {
             Response.Headers.CacheControl = "private, max-age=31536000, immutable";
             Response.Headers.ETag = content.ETag;
-            if (Request.Headers.IfNoneMatch.Any(v => string.Equals(v, content.ETag, StringComparison.Ordinal)))
+            if (content.IsNotModified)
                 return StatusCode(StatusCodes.Status304NotModified);
         }
         else
@@ -91,9 +92,9 @@ public class TaskAttachmentsController : ControllerBase
         }
 
         if (download)
-            return File(content.Bytes, content.ContentType, content.FileName);
+            return File(content.ContentStream!, content.ContentType, content.FileName, enableRangeProcessing: true);
 
-        return File(content.Bytes, content.ContentType);
+        return File(content.ContentStream!, content.ContentType, enableRangeProcessing: true);
     }
 
     [HttpDelete("{attachmentId:guid}")]

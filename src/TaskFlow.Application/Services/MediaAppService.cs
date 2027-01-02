@@ -111,13 +111,18 @@ public sealed class MediaAppService
     }
 
     public async Task<Result<MediaContentResult>> ResolveAvatarContentAsync(
-        Guid assetId, bool isThumb, CancellationToken cancellationToken = default)
+        Guid assetId, bool isThumb, string? ifNoneMatch = null, CancellationToken cancellationToken = default)
     {
-        var asset = await _unitOfWork.MediaAssets.GetByIdAsync(assetId, cancellationToken);
-        if (asset is null || asset.Kind != MediaAssetKind.UserAvatar)
+        var asset = (await _unitOfWork.MediaAssets.ListAsync(
+            a => a.Id == assetId && a.Kind == MediaAssetKind.UserAvatar,
+            a => new MediaAssetMeta(
+                a.Id, a.ProcessingStatus, a.StorageKey, a.ThumbStorageKey, a.PendingTempPath,
+                a.Sha256, a.IsImage, a.MimeType, a.OriginalFileName, a.FailureReason),
+            cancellationToken)).SingleOrDefault();
+        if (asset is null)
             return Result<MediaContentResult>.NotFound("Avatar not found.");
 
-        return await ResolveAssetContentCoreAsync(asset, isThumb, cancellationToken);
+        return await ResolveAssetContentCoreAsync(asset, isThumb, ifNoneMatch, cancellationToken);
     }
 
     public async Task<Result<IReadOnlyList<TaskAttachmentDto>>> ListTaskAttachmentsAsync(
@@ -260,19 +265,23 @@ public sealed class MediaAppService
         Guid attachmentId,
         Guid actorId,
         bool isThumb,
+        string? ifNoneMatch = null,
         CancellationToken cancellationToken = default)
     {
         var accessCheck = await CheckTaskViewAccessAsync(teamId, taskId, actorId, cancellationToken);
         if (!accessCheck.IsSuccess)
             return Result<MediaContentResult>.Failure(accessCheck.ErrorMessage ?? "Forbidden", accessCheck.ErrorType);
 
-        var asset = await _unitOfWork.MediaAssets.FirstOrDefaultAsync(
+        var asset = (await _unitOfWork.MediaAssets.ListAsync(
             a => a.Id == attachmentId && a.TaskId == taskId && a.Kind == MediaAssetKind.TaskAttachment,
-            cancellationToken);
+            a => new MediaAssetMeta(
+                a.Id, a.ProcessingStatus, a.StorageKey, a.ThumbStorageKey, a.PendingTempPath,
+                a.Sha256, a.IsImage, a.MimeType, a.OriginalFileName, a.FailureReason),
+            cancellationToken)).SingleOrDefault();
         if (asset is null)
             return Result<MediaContentResult>.NotFound("Attachment not found.");
 
-        return await ResolveAssetContentCoreAsync(asset, isThumb && asset.IsImage, cancellationToken);
+        return await ResolveAssetContentCoreAsync(asset, isThumb && asset.IsImage, ifNoneMatch, cancellationToken);
     }
 
     public async Task<Result<bool>> DeleteTaskAttachmentAsync(
@@ -314,35 +323,64 @@ public sealed class MediaAppService
         return Result<bool>.Success(true);
     }
 
+    private sealed record MediaAssetMeta(
+        Guid Id,
+        MediaProcessingStatus ProcessingStatus,
+        string? StorageKey,
+        string? ThumbStorageKey,
+        string? PendingTempPath,
+        string? Sha256,
+        bool IsImage,
+        string MimeType,
+        string OriginalFileName,
+        string? FailureReason);
+
+    private static bool ETagMatches(string? ifNoneMatch, string etag)
+    {
+        if (string.IsNullOrWhiteSpace(ifNoneMatch))
+            return false;
+
+        foreach (var raw in ifNoneMatch.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (raw == "*" || string.Equals(raw, etag, StringComparison.Ordinal))
+                return true;
+        }
+        return false;
+    }
+
     private async Task<Result<MediaContentResult>> ResolveAssetContentCoreAsync(
-        MediaAsset asset, bool isThumb, CancellationToken cancellationToken)
+        MediaAssetMeta asset, bool isThumb, string? ifNoneMatch, CancellationToken cancellationToken)
     {
         if (asset.ProcessingStatus == MediaProcessingStatus.Ready)
         {
+            var etag = $"\"{(asset.Sha256 ?? asset.Id.ToString("N"))}-{(isThumb ? "t" : "f")}\"";
+            var fileName = asset.IsImage && asset.MimeType == "image/webp"
+                ? Path.ChangeExtension(asset.OriginalFileName, ".webp")
+                : asset.OriginalFileName;
+
+            if (ETagMatches(ifNoneMatch, etag))
+                return Result<MediaContentResult>.Success(new(null, asset.MimeType, fileName, etag, IsImmutable: true, IsNotModified: true));
+
             var key = isThumb && !string.IsNullOrEmpty(asset.ThumbStorageKey)
                 ? asset.ThumbStorageKey
                 : asset.StorageKey;
             if (string.IsNullOrEmpty(key))
                 return Result<MediaContentResult>.NotFound("Media file not found.");
 
-            var bytes = await _storage.ReadObjectAsync(key, cancellationToken);
-            if (bytes is null)
+            var stream = await _storage.OpenReadObjectStreamAsync(key, cancellationToken);
+            if (stream is null)
                 return Result<MediaContentResult>.NotFound("Media file not found.");
 
-            var etag = $"\"{(asset.Sha256 ?? asset.Id.ToString("N"))}-{(isThumb ? "t" : "f")}\"";
-            var fileName = asset.IsImage && asset.MimeType == "image/webp"
-                ? Path.ChangeExtension(asset.OriginalFileName, ".webp")
-                : asset.OriginalFileName;
-            return Result<MediaContentResult>.Success(new(bytes, asset.MimeType, fileName, etag, IsImmutable: true));
+            return Result<MediaContentResult>.Success(new(stream, asset.MimeType, fileName, etag, IsImmutable: true));
         }
 
         if (asset.ProcessingStatus is MediaProcessingStatus.Pending or MediaProcessingStatus.Processing)
         {
-            var tempBytes = await _storage.ReadRawTempAsync(asset.PendingTempPath, cancellationToken);
-            if (tempBytes is not null)
+            var tempStream = await _storage.OpenReadRawTempStreamAsync(asset.PendingTempPath, cancellationToken);
+            if (tempStream is not null)
             {
                 return Result<MediaContentResult>.Success(
-                    new(tempBytes, asset.MimeType, asset.OriginalFileName, $"\"{asset.Id:N}-tmp\"", IsImmutable: false));
+                    new(tempStream, asset.MimeType, asset.OriginalFileName, $"\"{asset.Id:N}-tmp\"", IsImmutable: false));
             }
             return Result<MediaContentResult>.NotFound("Media is still being processed.");
         }

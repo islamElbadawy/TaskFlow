@@ -238,13 +238,6 @@ public class RemoveTeamMemberCommandHandler : ICommandHandler<RemoveTeamMemberCo
         if (await _unitOfWork.IsLastActiveTeamAdminAsync(command.TeamId, command.UserId, cancellationToken))
             return Result<bool>.Conflict(LastActiveAdminMessage);
 
-        // Unassign open (non-Done) tasks assigned to this member inside the team.
-        var openAssigned = await _unitOfWork.TasksItems.FindAsync(
-            t => t.TeamId == command.TeamId && t.AssignedToUserId == command.UserId && t.Status != TaskItemStatus.Done,
-            cancellationToken);
-        foreach (var task in openAssigned)
-            task.AssignTo(null);
-
         var actor = (await _unitOfWork.Users.ListAsync(
             u => u.Id == actorId,
             u => new { Name = u.FirstName + " " + u.LastName, u.Email },
@@ -254,19 +247,25 @@ public class RemoveTeamMemberCommandHandler : ICommandHandler<RemoveTeamMemberCo
             u => new { Name = u.FirstName + " " + u.LastName, u.Email },
             cancellationToken)).SingleOrDefault();
 
-        await _unitOfWork.AuditLogs.AddAsync(AuditLog.Create(
-            actorId,
-            actor?.Name ?? "Unknown",
-            actor?.Email ?? string.Empty,
-            AuditActions.TeamMemberRemoved,
-            AuditTargetTypes.Team,
-            team.Id,
-            team.Name,
-            $"Removed {(target is null ? command.UserId.ToString() : $"{target.Name} ({target.Email})")}"),
-            cancellationToken);
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+        {
+            // Unassign open (non-Done) tasks assigned to this member inside the team in one bulk UPDATE.
+            await _unitOfWork.UnassignOpenTeamTasksAsync(command.TeamId, command.UserId, ct);
 
-        await _unitOfWork.TeamMembers.DeleteAsync(membership, cancellationToken);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+            await _unitOfWork.AuditLogs.AddAsync(AuditLog.Create(
+                actorId,
+                actor?.Name ?? "Unknown",
+                actor?.Email ?? string.Empty,
+                AuditActions.TeamMemberRemoved,
+                AuditTargetTypes.Team,
+                team.Id,
+                team.Name,
+                $"Removed {(target is null ? command.UserId.ToString() : $"{target.Name} ({target.Email})")}"),
+                ct);
+
+            await _unitOfWork.TeamMembers.DeleteAsync(membership, ct);
+            await _unitOfWork.SaveChangesAsync(ct);
+        }, cancellationToken);
 
         return Result<bool>.Success(true);
     }

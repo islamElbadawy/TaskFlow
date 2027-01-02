@@ -13,7 +13,7 @@ namespace TaskFlow.IntegrationTests;
 public sealed class TaskPositionTests(TaskFlowApiFactory factory)
 {
     [Fact]
-    public async Task Reorder_and_move_across_columns_are_renumbered_from_zero_per_team()
+    public async Task Reorder_and_move_across_columns_maintain_strict_order_per_team_with_sparse_positions()
     {
         var owner = await factory.RegisterAsync("Ada");
         var teamId = await TaskFlowApiFactory.CreateTeamAsync(owner.Client, "Board Team 1");
@@ -25,19 +25,54 @@ public sealed class TaskPositionTests(TaskFlowApiFactory factory)
         var c = await CreateTaskAsync(owner, teamId, "Test: c");
 
         var moved = await ReadTaskAsync(await MoveAsync(owner, c, "Todo", a));
-        Assert.Equal(0, moved.Position);
+        Assert.True(moved.Position < (await GetTaskAsync(owner, a)).Position);
         Assert.Equal([c, a, b], await InPositionOrderAsync(owner, a, b, c));
-        await AssertColumnIsNumberedFromZeroAsync(teamId, TaskItemStatus.Todo);
+        await AssertColumnIsStrictlyAscendingAsync(teamId, TaskItemStatus.Todo);
 
         // Moving a task before a task from a DIFFERENT team is rejected (400).
         await (await MoveAsync(owner, a, "Todo", otherTask))
             .ShouldBeProblemAsync(HttpStatusCode.BadRequest, "Validation", "beforeTaskId must be a task in the Todo column");
 
-        // Move across columns closes the hole in Todo and numbers InProgress 0..n-1.
+        // Move across columns keeps strict ascending order in both Todo and InProgress without affecting other teams.
         await ReadTaskAsync(await MoveAsync(owner, a, "InProgress", null));
-        await AssertColumnIsNumberedFromZeroAsync(teamId, TaskItemStatus.Todo);
-        await AssertColumnIsNumberedFromZeroAsync(teamId, TaskItemStatus.InProgress);
+        await AssertColumnIsStrictlyAscendingAsync(teamId, TaskItemStatus.Todo);
+        await AssertColumnIsStrictlyAscendingAsync(teamId, TaskItemStatus.InProgress);
         Assert.Equal(0, (await GetTaskAsync(owner, otherTask)).Position);
+    }
+
+    [Fact]
+    public async Task Exhausted_gap_rebalances_column_with_sparse_positions_and_preserves_order()
+    {
+        var owner = await factory.RegisterAsync("Grace");
+        var teamId = await TaskFlowApiFactory.CreateTeamAsync(owner.Client, "Gap Rebalance Team");
+
+        var first = await CreateTaskAsync(owner, teamId, "First");
+        var second = await CreateTaskAsync(owner, teamId, "Second");
+        var mover = await CreateTaskAsync(owner, teamId, "Mover");
+
+        // Force an adjacent gap of 1 so inserting between first and second triggers a sparse rebalance.
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            await db.Tasks.Where(t => t.Id == first)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.Position, 100));
+            await db.Tasks.Where(t => t.Id == second)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.Position, 101));
+            await db.Tasks.Where(t => t.Id == mover)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.Position, 200));
+        }
+
+        await ReadTaskAsync(await MoveAsync(owner, mover, "Todo", second));
+
+        Assert.Equal([first, mover, second], await InPositionOrderAsync(owner, first, mover, second));
+        await AssertColumnIsStrictlyAscendingAsync(teamId, TaskItemStatus.Todo);
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var positions = await db.Tasks.Where(t => t.TeamId == teamId && t.Status == TaskItemStatus.Todo)
+                .OrderBy(t => t.Position).Select(t => t.Position).ToListAsync();
+            Assert.Equal([0, 1024, 2048], positions);
+        }
     }
 
     [Fact]
@@ -102,12 +137,13 @@ public sealed class TaskPositionTests(TaskFlowApiFactory factory)
         return tasks.OrderBy(t => t.Position).Select(t => t.Id).ToArray();
     }
 
-    private async Task AssertColumnIsNumberedFromZeroAsync(Guid teamId, TaskItemStatus status)
+    private async Task AssertColumnIsStrictlyAscendingAsync(Guid teamId, TaskItemStatus status)
     {
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         var positions = await db.Tasks.Where(t => t.TeamId == teamId && t.Status == status)
             .OrderBy(t => t.Position).Select(t => t.Position).ToListAsync();
-        Assert.Equal(Enumerable.Range(0, positions.Count), positions);
+        for (var i = 1; i < positions.Count; i++)
+            Assert.True(positions[i] > positions[i - 1], $"Expected strictly ascending positions, got {string.Join(", ", positions)}");
     }
 }

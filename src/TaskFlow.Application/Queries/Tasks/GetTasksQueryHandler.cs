@@ -27,11 +27,11 @@ public class GetTasksQueryHandler : IQueryHandler<GetTasksQuery, Result<Paginate
         if (!_currentUserService.TryGetUserId(out var actorId))
             return Result<PaginatedList<TaskListDto>>.Unauthorized(CurrentUserExtensions.NoActorMessage);
 
-        var teamExists = await _unitOfWork.Teams.AnyAsync(t => t.Id == query.TeamId, cancellationToken);
-        if (!teamExists)
+        var lookup = await _unitOfWork.GetTeamAccessWithExistenceAsync(query.TeamId, actorId, cancellationToken);
+        if (!lookup.Exists)
             return Result<PaginatedList<TaskListDto>>.NotFound(TeamAccessExtensions.TeamNotFoundMessage);
 
-        var access = await _unitOfWork.GetTeamAccessAsync(query.TeamId, actorId, cancellationToken);
+        var access = lookup.Access;
         if (access is null)
             return Result<PaginatedList<TaskListDto>>.Forbidden(TeamAccessExtensions.NotTeamMemberMessage);
         if (access.Value.IsSuspended)

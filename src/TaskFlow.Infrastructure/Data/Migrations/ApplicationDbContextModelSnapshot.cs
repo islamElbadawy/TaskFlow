@@ -129,11 +129,11 @@ namespace TaskFlow.Infrastructure.Data.Migrations
                     b.HasKey("Id")
                         .HasName("pk_comments");
 
-                    b.HasIndex("TaskId")
-                        .HasDatabaseName("ix_comments_task_id");
-
                     b.HasIndex("UserId")
                         .HasDatabaseName("ix_comments_user_id");
+
+                    b.HasIndex("TaskId", "CreatedAt")
+                        .HasDatabaseName("ix_comments_task_created_at");
 
                     b.ToTable("comments", (string)null);
                 });
@@ -307,8 +307,13 @@ namespace TaskFlow.Infrastructure.Data.Migrations
                     b.HasIndex("RelatedTeamId")
                         .HasDatabaseName("ix_notifications_related_team_id");
 
-                    b.HasIndex("UserId", "IsRead")
-                        .HasDatabaseName("ix_notifications_user_id_is_read");
+                    b.HasIndex("UserId", "CreatedAt")
+                        .IsDescending(false, true)
+                        .HasDatabaseName("ix_notifications_user_created_at");
+
+                    b.HasIndex("UserId", "IsRead", "CreatedAt")
+                        .IsDescending(false, false, true)
+                        .HasDatabaseName("ix_notifications_user_is_read_created_at");
 
                     b.ToTable("notifications", (string)null);
                 });
@@ -379,6 +384,14 @@ namespace TaskFlow.Infrastructure.Data.Migrations
 
                     b.HasIndex("NotificationId")
                         .HasDatabaseName("ix_outbox_messages_notification_id");
+
+                    b.HasIndex("ProcessedAt")
+                        .HasDatabaseName("ix_outbox_messages_sent_processed_at")
+                        .HasFilter("status = 'Sent' AND processed_at IS NOT NULL");
+
+                    b.HasIndex("UpdatedAt", "CreatedAt")
+                        .HasDatabaseName("ix_outbox_messages_processing_stuck")
+                        .HasFilter("status = 'Processing'");
 
                     b.HasIndex("Channel", "Status", "NextAttemptAt")
                         .HasDatabaseName("ix_outbox_messages_channel_status_next_attempt");
@@ -619,8 +632,16 @@ namespace TaskFlow.Infrastructure.Data.Migrations
                     b.HasIndex("CreatedByUserId")
                         .HasDatabaseName("ix_tasks_created_by_user_id");
 
+                    b.HasIndex("DueDate")
+                        .HasDatabaseName("ix_tasks_due_date_open")
+                        .HasFilter("due_date IS NOT NULL AND status <> 'Done'");
+
                     b.HasIndex("TeamId", "CreatedByUserId")
                         .HasDatabaseName("ix_tasks_team_id_created_by_user_id");
+
+                    b.HasIndex("TeamId", "DueDate")
+                        .HasDatabaseName("ix_tasks_team_due_date_open")
+                        .HasFilter("due_date IS NOT NULL AND status <> 'Done'");
 
                     b.HasIndex("TeamId", "AssignedToUserId", "Status")
                         .HasDatabaseName("ix_tasks_team_id_assigned_to_user_id_status");

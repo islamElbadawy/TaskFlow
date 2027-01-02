@@ -19,6 +19,8 @@ const SIZE_MAP: Record<AvatarSize, string> = {
         <img
           [src]="avatarUrl()"
           [alt]="tooltip()"
+          loading="lazy"
+          decoding="async"
           class="size-full object-cover rounded-full"
           (error)="failed.set(true)"
         />

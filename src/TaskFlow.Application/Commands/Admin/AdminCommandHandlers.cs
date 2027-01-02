@@ -100,11 +100,16 @@ public class SetUserActiveCommandHandler : ICommandHandler<SetUserActiveCommand,
 {
     private readonly IUnitOfWork _unitOfWork;
     private readonly ICurrentUserService _currentUserService;
+    private readonly IUserAuthCache _authCache;
 
-    public SetUserActiveCommandHandler(IUnitOfWork unitOfWork, ICurrentUserService currentUserService)
+    public SetUserActiveCommandHandler(
+        IUnitOfWork unitOfWork,
+        ICurrentUserService currentUserService,
+        IUserAuthCache authCache)
     {
         _unitOfWork = unitOfWork;
         _currentUserService = currentUserService;
+        _authCache = authCache;
     }
 
     public async Task<Result<AdminUserDto>> HandleAsync(SetUserActiveCommand command,
@@ -147,6 +152,7 @@ public class SetUserActiveCommandHandler : ICommandHandler<SetUserActiveCommand,
                 $"{user.FullName} ({user.Email})"), cancellationToken);
 
             await _unitOfWork.SaveChangesAsync(cancellationToken);
+            _authCache.Invalidate(user.Id);
         }
 
         var dto = (await _unitOfWork.Users.ListAsync(
@@ -176,15 +182,18 @@ public class AdminDeleteUserCommandHandler : ICommandHandler<AdminDeleteUserComm
     private readonly IUnitOfWork _unitOfWork;
     private readonly ICurrentUserService _currentUserService;
     private readonly IMediaStorage _mediaStorage;
+    private readonly IUserAuthCache _authCache;
 
     public AdminDeleteUserCommandHandler(
         IUnitOfWork unitOfWork,
         ICurrentUserService currentUserService,
-        IMediaStorage mediaStorage)
+        IMediaStorage mediaStorage,
+        IUserAuthCache authCache)
     {
         _unitOfWork = unitOfWork;
         _currentUserService = currentUserService;
         _mediaStorage = mediaStorage;
+        _authCache = authCache;
     }
 
     public async Task<Result<bool>> HandleAsync(AdminDeleteUserCommand command,
@@ -250,6 +259,7 @@ public class AdminDeleteUserCommandHandler : ICommandHandler<AdminDeleteUserComm
         user.RevokeTokens();
         await _unitOfWork.Users.DeleteAsync(user, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        _authCache.Invalidate(user.Id);
 
         // Best-effort cleanup of deleted user's media blobs after commit.
         foreach (var asset in mediaAssets)
@@ -340,19 +350,18 @@ public class BroadcastAnnouncementCommandHandler : ICommandHandler<BroadcastAnno
             $"Audience: {announcement.TargetAudience}, Recipients: {recipients.Count}, Email: {announcement.SendEmail}"),
             cancellationToken);
 
-        foreach (var recipientId in recipients)
-        {
-            await _notificationService.StageAsync(
+        var notificationBatch = recipients
+            .Select(recipientId => new NotificationStageItem(
                 recipientId,
                 NotificationType.SystemAnnouncement,
                 fullMessage,
-                relatedTaskId: null,
-                cancellationToken: cancellationToken,
-                relatedTeamId: null,
-                sendEmail: command.SendEmail,
-                emailTitle: title,
-                emailBody: body);
-        }
+                RelatedTaskId: null,
+                RelatedTeamId: null,
+                SendEmail: command.SendEmail,
+                EmailTitle: title,
+                EmailBody: body))
+            .ToList();
+        await _notificationService.StageBatchAsync(notificationBatch, cancellationToken);
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         await _notificationService.PublishStagedAsync(cancellationToken);

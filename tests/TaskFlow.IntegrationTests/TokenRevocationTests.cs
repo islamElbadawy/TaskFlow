@@ -62,6 +62,46 @@ public sealed class TokenRevocationTests(TaskFlowApiFactory factory)
         await rejected.ShouldBeProblemAsync(HttpStatusCode.TooManyRequests, "TooManyRequests", "Too many attempts. Try again later.");
     }
 
+    [Fact]
+    public async Task Changing_password_and_deactivating_user_immediately_invalidate_cached_tokens()
+    {
+        await using var cached = factory.WithWebHostBuilder(b => b.UseSetting("Auth:TokenCheckCacheSeconds", "60"));
+        var cachedClient = cached.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+
+        var user = await factory.RegisterAsync("CacheVictim");
+        cachedClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", user.Token);
+
+        // Warm the in-memory auth cache.
+        Assert.Equal(HttpStatusCode.OK, (await cachedClient.GetAsync("/api/users/me")).StatusCode);
+
+        // Password change revokes immediately even with a 60s cache TTL.
+        Assert.Equal(HttpStatusCode.OK, (await cachedClient.PostAsJsonAsync("/api/auth/change-password",
+            new { currentPassword = TestUser.Password, newPassword = "Brand-N3w-P@ss" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await cachedClient.GetAsync("/api/users/me")).StatusCode);
+
+        // Re-login, warm cache again, then deactivate via Super Admin API.
+        var loginResp = await cachedClient.PostAsJsonAsync("/api/auth/login",
+            new { email = user.Email, password = "Brand-N3w-P@ss" });
+        Assert.Equal(HttpStatusCode.OK, loginResp.StatusCode);
+        var freshToken = (await loginResp.Content.ReadFromJsonAsync<ApiResult<LoginData>>())!.Data!.Token;
+        cachedClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", freshToken);
+        Assert.Equal(HttpStatusCode.OK, (await cachedClient.GetAsync("/api/users/me")).StatusCode);
+
+        var adminLogin = await cachedClient.PostAsJsonAsync("/api/auth/login",
+            new { email = SeedUsers.Admin, password = TaskFlow.Infrastructure.Data.Seeding.DataSeeder.DefaultPassword });
+        Assert.Equal(HttpStatusCode.OK, adminLogin.StatusCode);
+        var adminToken = (await adminLogin.Content.ReadFromJsonAsync<ApiResult<LoginData>>())!.Data!.Token;
+
+        var adminReq = new HttpRequestMessage(HttpMethod.Patch, $"/api/admin/users/{user.Id}/status")
+        {
+            Content = JsonContent.Create(new { isActive = false })
+        };
+        adminReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+        Assert.Equal(HttpStatusCode.OK, (await cachedClient.SendAsync(adminReq)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await cachedClient.GetAsync("/api/users/me")).StatusCode);
+    }
+
     private string TokenWithoutStamp(Guid userId)
     {
         using var scope = factory.Services.CreateScope();

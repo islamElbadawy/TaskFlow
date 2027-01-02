@@ -49,32 +49,95 @@ public sealed class OutboxProcessor : IOutboxProcessor
         if (!_smtpSettings.Value.Enabled)
             return 0;
 
-        var utcNow = DateTime.UtcNow;
+        const int maxBatchesPerRun = 20;
         var batchSize = _outboxSettings.Value.BatchSize;
+        var baseDelay = TimeSpan.FromMinutes(_outboxSettings.Value.BaseRetryDelayMinutes);
+        var totalSent = 0;
 
-        var claimed = await ClaimDueEmailsAsync(utcNow, batchSize, cancellationToken);
-        if (claimed.Count == 0)
-            return 0;
-
-        var sentCount = 0;
-        for (var i = 0; i < claimed.Count; i++)
+        for (var batchIndex = 0; batchIndex < maxBatchesPerRun && !cancellationToken.IsCancellationRequested; batchIndex++)
         {
-            try
+            var utcNow = DateTime.UtcNow;
+            var claimed = await ClaimDueEmailsAsync(utcNow, batchSize, cancellationToken);
+            if (claimed.Count == 0)
+                break;
+
+            var validRows = new List<OutboxMessage>(claimed.Count);
+            var validMessages = new List<EmailMessage>(claimed.Count);
+
+            foreach (var row in claimed)
             {
-                if (await DeliverEmailRowAsync(claimed[i], cancellationToken))
-                    sentCount++;
+                try
+                {
+                    var message = JsonSerializer.Deserialize<EmailMessage>(row.PayloadJson, JsonOptions);
+                    if (message is null)
+                    {
+                        row.RecordFailure("Email outbox payload deserialized to null.", utcNow, baseDelay);
+                        continue;
+                    }
+
+                    validRows.Add(row);
+                    validMessages.Add(message);
+                }
+                catch (JsonException ex)
+                {
+                    row.RecordFailure($"Invalid email outbox payload: {ex.Message}", utcNow, baseDelay);
+                }
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+
+            if (validMessages.Count > 0)
             {
-                // Reset any remaining claimed rows so they don't stay stuck in Processing.
-                for (var j = i + 1; j < claimed.Count; j++)
-                    claimed[j].Status = OutboxStatus.Pending;
-                await _db.SaveChangesAsync(CancellationToken.None);
-                throw;
+                try
+                {
+                    var results = await _emailSender.SendBatchAsync(validMessages, cancellationToken);
+                    var processedAt = DateTime.UtcNow;
+
+                    for (var i = 0; i < validRows.Count; i++)
+                    {
+                        var row = validRows[i];
+                        var result = results[i];
+                        if (result.Succeeded)
+                        {
+                            row.MarkSent(processedAt);
+                            totalSent++;
+                        }
+                        else
+                        {
+                            row.RecordFailure(result.ErrorMessage ?? "Email delivery failed.", processedAt, baseDelay);
+                            _logger.LogWarning(
+                                "Outbox email {OutboxMessageId} delivery failed (attempt {Attempt}/{MaxAttempts}, status {Status}): {Error}",
+                                row.Id, row.AttemptCount, row.MaxAttempts, row.Status, result.ErrorMessage);
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    // Reset rows left in Processing so they don't stay stuck.
+                    foreach (var row in claimed)
+                    {
+                        if (row.Status == OutboxStatus.Processing)
+                            row.Status = OutboxStatus.Pending;
+                    }
+                    await _db.SaveChangesAsync(CancellationToken.None);
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    var failedAt = DateTime.UtcNow;
+                    foreach (var row in validRows)
+                        row.RecordFailure(ex.Message, failedAt, baseDelay);
+
+                    _logger.LogWarning(ex,
+                        "Outbox email batch delivery failed for {Count} message(s)", validRows.Count);
+                }
             }
+
+            await _db.SaveChangesAsync(CancellationToken.None);
+
+            if (claimed.Count < batchSize)
+                break;
         }
 
-        return sentCount;
+        return totalSent;
     }
 
     public async Task<bool> TrySendEmailByIdAsync(Guid outboxMessageId, CancellationToken cancellationToken = default)

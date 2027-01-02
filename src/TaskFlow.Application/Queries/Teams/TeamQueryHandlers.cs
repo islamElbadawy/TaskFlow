@@ -13,11 +13,16 @@ public class GetMyTeamsQueryHandler : IQueryHandler<GetMyTeamsQuery, Result<IRea
 {
     private readonly IUnitOfWork _unitOfWork;
     private readonly ICurrentUserService _currentUserService;
+    private readonly IDashboardReadStore _dashboardReadStore;
 
-    public GetMyTeamsQueryHandler(IUnitOfWork unitOfWork, ICurrentUserService currentUserService)
+    public GetMyTeamsQueryHandler(
+        IUnitOfWork unitOfWork,
+        ICurrentUserService currentUserService,
+        IDashboardReadStore dashboardReadStore)
     {
         _unitOfWork = unitOfWork;
         _currentUserService = currentUserService;
+        _dashboardReadStore = dashboardReadStore;
     }
 
     public async Task<Result<IReadOnlyList<TeamSummaryDto>>> HandleAsync(GetMyTeamsQuery query,
@@ -45,26 +50,43 @@ public class GetMyTeamsQueryHandler : IQueryHandler<GetMyTeamsQuery, Result<IRea
             return Result<IReadOnlyList<TeamSummaryDto>>.Success([]);
 
         var now = DateTime.UtcNow;
-        var teamIds = memberships.Select(m => m.TeamId).ToList();
-        var taskRows = await _unitOfWork.TasksItems.ListAsync(
-            t => teamIds.Contains(t.TeamId),
-            t => new { t.TeamId, t.Status, t.DueDate, t.CreatedByUserId, t.AssignedToUserId },
-            cancellationToken);
+        var activeMemberships = memberships.Where(m => !m.IsSuspended).ToList();
+        var privilegedTeamIds = activeMemberships
+            .Where(m => m.Role is TeamRole.Admin or TeamRole.Manager)
+            .Select(m => m.TeamId)
+            .ToList();
+        var memberTeamIds = activeMemberships
+            .Where(m => m.Role is not (TeamRole.Admin or TeamRole.Manager))
+            .Select(m => m.TeamId)
+            .ToList();
+
+        var teamStats = await _dashboardReadStore.GetTeamTaskStatsAsync(
+            userId, privilegedTeamIds, memberTeamIds, now, cancellationToken);
 
         var summaries = memberships
             .OrderBy(m => m.Name)
             .Select(m =>
             {
-                var isPrivileged = m.Role is TeamRole.Admin or TeamRole.Manager;
-                var visible = taskRows.Where(t =>
-                    t.TeamId == m.TeamId &&
-                    (isPrivileged || t.CreatedByUserId == userId || t.AssignedToUserId == userId)).ToList();
+                if (m.IsSuspended)
+                {
+                    return new TeamSummaryDto(
+                        m.TeamId,
+                        m.Name,
+                        m.Description,
+                        m.Role.ToString(),
+                        m.MemberCount,
+                        new TaskStatusCountsDto(0, 0, 0, 0),
+                        0,
+                        m.CreatedAt,
+                        true,
+                        m.SuspensionReason);
+                }
 
-                var todo = visible.Count(t => t.Status == TaskItemStatus.Todo);
-                var inProgress = visible.Count(t => t.Status == TaskItemStatus.InProgress);
-                var done = visible.Count(t => t.Status == TaskItemStatus.Done);
-                var overdue = visible.Count(t =>
-                    t.DueDate != null && t.DueDate < now && t.Status != TaskItemStatus.Done);
+                var stats = teamStats.GetValueOrDefault(m.TeamId);
+                var todo = stats?.Todo ?? 0;
+                var inProgress = stats?.InProgress ?? 0;
+                var done = stats?.Done ?? 0;
+                var overdue = stats?.Overdue ?? 0;
 
                 return new TeamSummaryDto(
                     m.TeamId,
@@ -72,13 +94,11 @@ public class GetMyTeamsQueryHandler : IQueryHandler<GetMyTeamsQuery, Result<IRea
                     m.Description,
                     m.Role.ToString(),
                     m.MemberCount,
-                    m.IsSuspended
-                        ? new TaskStatusCountsDto(0, 0, 0, 0)
-                        : new TaskStatusCountsDto(todo + inProgress + done, todo, inProgress, done),
-                    m.IsSuspended ? 0 : overdue,
+                    new TaskStatusCountsDto(todo + inProgress + done, todo, inProgress, done),
+                    overdue,
                     m.CreatedAt,
-                    m.IsSuspended,
-                    m.SuspensionReason);
+                    false,
+                    null);
             })
             .ToList();
 
@@ -157,11 +177,11 @@ public class GetTeamMembersQueryHandler : IQueryHandler<GetTeamMembersQuery, Res
         if (!_currentUserService.TryGetUserId(out var userId))
             return Result<IReadOnlyList<TeamMemberDto>>.Unauthorized(CurrentUserExtensions.NoActorMessage);
 
-        var teamExists = await _unitOfWork.Teams.AnyAsync(t => t.Id == query.TeamId, cancellationToken);
-        if (!teamExists)
+        var lookup = await _unitOfWork.GetTeamAccessWithExistenceAsync(query.TeamId, userId, cancellationToken);
+        if (!lookup.Exists)
             return Result<IReadOnlyList<TeamMemberDto>>.NotFound(TeamAccessExtensions.TeamNotFoundMessage);
 
-        var access = await _unitOfWork.GetTeamAccessAsync(query.TeamId, userId, cancellationToken);
+        var access = lookup.Access;
         if (access is null)
             return Result<IReadOnlyList<TeamMemberDto>>.Forbidden(TeamAccessExtensions.NotTeamMemberMessage);
         if (access.Value.IsSuspended)
@@ -198,11 +218,16 @@ public class GetTeamDashboardQueryHandler : IQueryHandler<GetTeamDashboardQuery,
 
     private readonly IUnitOfWork _unitOfWork;
     private readonly ICurrentUserService _currentUserService;
+    private readonly IDashboardReadStore _dashboardReadStore;
 
-    public GetTeamDashboardQueryHandler(IUnitOfWork unitOfWork, ICurrentUserService currentUserService)
+    public GetTeamDashboardQueryHandler(
+        IUnitOfWork unitOfWork,
+        ICurrentUserService currentUserService,
+        IDashboardReadStore dashboardReadStore)
     {
         _unitOfWork = unitOfWork;
         _currentUserService = currentUserService;
+        _dashboardReadStore = dashboardReadStore;
     }
 
     public async Task<Result<TeamDashboardDto>> HandleAsync(GetTeamDashboardQuery query,
@@ -241,32 +266,8 @@ public class GetTeamDashboardQueryHandler : IQueryHandler<GetTeamDashboardQuery,
         var now = DateTime.UtcNow;
         var dueSoonEnd = now.Add(DueSoonWindow);
 
-        var byStatus = await tasks.CountByAsync(
-            t => t.TeamId == query.TeamId &&
-                 (isPrivileged || t.CreatedByUserId == userId || t.AssignedToUserId == userId),
-            t => t.Status,
-            cancellationToken);
-
-        var overdue = await tasks.CountAsync(
-            t => t.TeamId == query.TeamId &&
-                 (isPrivileged || t.CreatedByUserId == userId || t.AssignedToUserId == userId) &&
-                 t.DueDate != null && t.DueDate < now && t.Status != TaskItemStatus.Done,
-            cancellationToken);
-
-        var dueSoon = await tasks.CountAsync(
-            t => t.TeamId == query.TeamId &&
-                 (isPrivileged || t.CreatedByUserId == userId || t.AssignedToUserId == userId) &&
-                 t.DueDate != null && t.DueDate >= now && t.DueDate <= dueSoonEnd && t.Status != TaskItemStatus.Done,
-            cancellationToken);
-
-        var assignedByStatus = await tasks.CountByAsync(
-            t => t.TeamId == query.TeamId && t.AssignedToUserId == userId,
-            t => t.Status,
-            cancellationToken);
-
-        var openCreated = await tasks.CountAsync(
-            t => t.TeamId == query.TeamId && t.CreatedByUserId == userId && t.Status != TaskItemStatus.Done,
-            cancellationToken);
+        var stats = await _dashboardReadStore.GetSingleTeamStatsAsync(
+            query.TeamId, userId, isPrivileged, now, dueSoonEnd, cancellationToken);
 
         var recent = await tasks.ListAsync(
             t => t.TeamId == query.TeamId && (t.CreatedByUserId == userId || t.AssignedToUserId == userId),
@@ -290,19 +291,15 @@ public class GetTeamDashboardQueryHandler : IQueryHandler<GetTeamDashboardQuery,
 
         return Result<TeamDashboardDto>.Success(new TeamDashboardDto(
             teamDto,
-            ToStatusCounts(byStatus),
-            overdue,
-            dueSoon,
-            ToStatusCounts(assignedByStatus),
-            openCreated,
+            new TaskStatusCountsDto(stats.Todo + stats.InProgress + stats.Done, stats.Todo, stats.InProgress, stats.Done),
+            stats.Overdue,
+            stats.DueSoon,
+            new TaskStatusCountsDto(
+                stats.AssignedTodo + stats.AssignedInProgress + stats.AssignedDone,
+                stats.AssignedTodo,
+                stats.AssignedInProgress,
+                stats.AssignedDone),
+            stats.OpenCreated,
             recent));
-    }
-
-    private static TaskStatusCountsDto ToStatusCounts(IReadOnlyDictionary<TaskItemStatus, int> byStatus)
-    {
-        var todo = byStatus.GetValueOrDefault(TaskItemStatus.Todo);
-        var inProgress = byStatus.GetValueOrDefault(TaskItemStatus.InProgress);
-        var done = byStatus.GetValueOrDefault(TaskItemStatus.Done);
-        return new TaskStatusCountsDto(todo + inProgress + done, todo, inProgress, done);
     }
 }

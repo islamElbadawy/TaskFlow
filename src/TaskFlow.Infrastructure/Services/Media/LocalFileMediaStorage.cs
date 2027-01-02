@@ -70,6 +70,28 @@ public sealed class LocalFileMediaStorage : IMediaStorage
         }
     }
 
+    public Task<Stream?> OpenReadRawTempStreamAsync(string? tempPath, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(tempPath))
+            return Task.FromResult<Stream?>(null);
+
+        try
+        {
+            var fullPath = ResolveSafePath(tempPath);
+            if (!File.Exists(fullPath))
+                return Task.FromResult<Stream?>(null);
+
+            Stream stream = new FileStream(
+                fullPath, FileMode.Open, FileAccess.Read, FileShare.Read,
+                bufferSize: 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            return Task.FromResult<Stream?>(stream);
+        }
+        catch
+        {
+            return Task.FromResult<Stream?>(null);
+        }
+    }
+
     public Task TryDeleteRawTempAsync(string? tempPath, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(tempPath))
@@ -106,6 +128,21 @@ public sealed class LocalFileMediaStorage : IMediaStorage
             return null;
 
         return await File.ReadAllBytesAsync(fullPath, cancellationToken);
+    }
+
+    public Task<Stream?> OpenReadObjectStreamAsync(string storageKey, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(storageKey))
+            return Task.FromResult<Stream?>(null);
+
+        var fullPath = ResolveSafePath(storageKey);
+        if (!File.Exists(fullPath))
+            return Task.FromResult<Stream?>(null);
+
+        Stream stream = new FileStream(
+            fullPath, FileMode.Open, FileAccess.Read, FileShare.Read,
+            bufferSize: 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        return Task.FromResult<Stream?>(stream);
     }
 
     public Task DeleteObjectIfExistsAsync(string? storageKey, CancellationToken cancellationToken = default)

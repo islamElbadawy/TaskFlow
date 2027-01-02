@@ -54,10 +54,12 @@ public sealed class SkiaSharpImageProcessor : IImageProcessor
             ?? throw new InvalidDataException("Unable to decode image stream.");
 
         var origin = codec.EncodedOrigin;
-        using var decoded = SKBitmap.Decode(codec)
+        var targetMaxEdge = kind == MediaAssetKind.UserAvatar ? 512 : 1600;
+        using var decoded = DecodeScaled(codec, targetMaxEdge * 2)
             ?? throw new InvalidDataException("Unable to decode image bitmap.");
 
-        using var oriented = ApplyOrientation(decoded, origin);
+        using var orientedBitmap = origin == SKEncodedOrigin.TopLeft ? null : ApplyOrientation(decoded, origin);
+        var oriented = orientedBitmap ?? decoded;
 
         SKBitmap mainBitmap;
         SKBitmap thumbBitmap;
@@ -87,6 +89,30 @@ public sealed class SkiaSharpImageProcessor : IImageProcessor
                 mainBitmap.Height,
                 sha256));
         }
+    }
+
+    private static SKBitmap? DecodeScaled(SKCodec codec, int maxDecodeEdge)
+    {
+        var info = codec.Info;
+        var longest = Math.Max(info.Width, info.Height);
+        if (longest > maxDecodeEdge)
+        {
+            var scale = (float)maxDecodeEdge / longest;
+            var scaledSize = codec.GetScaledDimensions(scale);
+            if (scaledSize.Width > 0 && scaledSize.Height > 0 &&
+                (scaledSize.Width < info.Width || scaledSize.Height < info.Height))
+            {
+                var targetInfo = new SKImageInfo(scaledSize.Width, scaledSize.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
+                var scaledBitmap = new SKBitmap(targetInfo);
+                var result = codec.GetPixels(targetInfo, scaledBitmap.GetPixels());
+                if (result is SKCodecResult.Success or SKCodecResult.IncompleteInput)
+                    return scaledBitmap;
+
+                scaledBitmap.Dispose();
+            }
+        }
+
+        return SKBitmap.Decode(codec);
     }
 
     private static SKBitmap ApplyOrientation(SKBitmap source, SKEncodedOrigin origin)

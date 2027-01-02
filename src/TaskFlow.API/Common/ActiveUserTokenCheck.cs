@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using TaskFlow.Application.Common;
+using TaskFlow.Application.Common.Interfaces;
 using TaskFlow.Domain.Interfaces;
 
 namespace TaskFlow.API.Common;
@@ -8,10 +9,8 @@ namespace TaskFlow.API.Common;
 /// <summary>
 /// Runs after a JWT's signature and lifetime are valid (JwtBearerEvents.OnTokenValidated): the token's user must still
 /// exist, be active, and have the same security stamp as when the token was issued, otherwise the request is 401.
-/// This makes deactivation, deletion, and password changes effective immediately instead of when the
-/// token expires (team roles are checked against the database on every request).
-/// Cost: one primary-key lookup per authenticated request, including the SignalR negotiate/connect requests (an
-/// already open SignalR connection is not closed).
+/// Results are briefly cached per (userId, securityStamp) via <see cref="IUserAuthCache"/> and invalidated immediately
+/// on password change, reset, deactivation, or account deletion.
 /// </summary>
 public static class ActiveUserTokenCheck
 {
@@ -30,8 +29,15 @@ public static class ActiveUserTokenCheck
             return;
         }
 
-        var users = context.HttpContext.RequestServices.GetRequiredService<IUnitOfWork>().Users;
-        var isValid = await users.AnyAsync(u => u.Id == userId && u.IsActive && u.SecurityStamp == securityStamp,
+        var authCache = context.HttpContext.RequestServices.GetRequiredService<IUserAuthCache>();
+        var isValid = await authCache.IsTokenValidAsync(
+            userId,
+            securityStamp,
+            ct =>
+            {
+                var users = context.HttpContext.RequestServices.GetRequiredService<IUnitOfWork>().Users;
+                return users.AnyAsync(u => u.Id == userId && u.IsActive && u.SecurityStamp == securityStamp, ct);
+            },
             context.HttpContext.RequestAborted);
         if (!isValid)
             context.Fail("The user account is inactive, no longer exists, or its access tokens were revoked.");

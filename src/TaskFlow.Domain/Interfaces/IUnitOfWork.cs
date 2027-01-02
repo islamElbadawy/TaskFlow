@@ -19,4 +19,7 @@ public interface IUnitOfWork
     IRepository<TaskActivity> TaskActivities { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
+    Task<int> MarkAllNotificationsReadAsync(Guid userId, CancellationToken cancellationToken = default);
+    Task<int> UnassignOpenTeamTasksAsync(Guid teamId, Guid userId, CancellationToken cancellationToken = default);
+    Task ExecuteInTransactionAsync(Func<CancellationToken, Task> action, CancellationToken cancellationToken = default);
 }

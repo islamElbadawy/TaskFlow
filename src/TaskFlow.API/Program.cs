@@ -115,6 +115,11 @@ builder.Services.AddCors(options => options.AddPolicy(FrontendCorsPolicy, policy
 // Login and register: a fixed window per client IP (RateLimiting:Auth), 429 when exceeded.
 builder.Services.AddTaskFlowRateLimiting(builder.Configuration);
 
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+});
+
 builder.Services.AddApplication();
 
 // Add Infrastructure Layer (Database, Repositories)
@@ -138,6 +143,7 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
+app.UseResponseCompression();
 app.UseForwardedHeaders();
 if (!app.Configuration.GetValue<bool>("DisableHttpsRedirection"))
 {

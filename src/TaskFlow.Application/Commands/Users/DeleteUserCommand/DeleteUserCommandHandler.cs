@@ -13,10 +13,12 @@ public class DeleteUserCommandHandler : ICommandHandler<DeleteUserCommand, Resul
         "Cannot delete account while you are the last active Admin of a team";
 
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IUserAuthCache _authCache;
 
-    public DeleteUserCommandHandler(IUnitOfWork unitOfWork)
+    public DeleteUserCommandHandler(IUnitOfWork unitOfWork, IUserAuthCache authCache)
     {
         _unitOfWork = unitOfWork;
+        _authCache = authCache;
     }
 
     public async Task<Result<bool>> HandleAsync(DeleteUserCommand command, CancellationToken cancellationToken)
@@ -57,6 +59,7 @@ public class DeleteUserCommandHandler : ICommandHandler<DeleteUserCommand, Resul
 
         await _unitOfWork.Users.DeleteAsync(user, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        _authCache.Invalidate(user.Id);
 
         return Result<bool>.Success(true);
     }

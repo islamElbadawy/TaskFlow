@@ -10,11 +10,16 @@ public class ResetPasswordCommandHandler : ICommandHandler<ResetPasswordCommand,
 
     private readonly IUnitOfWork _unitOfWork;
     private readonly IPasswordService _passwordService;
+    private readonly IUserAuthCache _authCache;
 
-    public ResetPasswordCommandHandler(IUnitOfWork unitOfWork, IPasswordService passwordService)
+    public ResetPasswordCommandHandler(
+        IUnitOfWork unitOfWork,
+        IPasswordService passwordService,
+        IUserAuthCache authCache)
     {
         _unitOfWork = unitOfWork;
         _passwordService = passwordService;
+        _authCache = authCache;
     }
 
     public async Task<Result<bool>> HandleAsync(ResetPasswordCommand command, CancellationToken cancellationToken)
@@ -43,6 +48,7 @@ public class ResetPasswordCommandHandler : ICommandHandler<ResetPasswordCommand,
 
         await _unitOfWork.Users.UpdateAsync(user, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        _authCache.Invalidate(user.Id);
 
         return Result<bool>.Success(true);
     }

@@ -14,6 +14,9 @@ public class CommentConfiguration : IEntityTypeConfiguration<Comment>
             .IsRequired()
             .HasMaxLength(1000);
 
+        builder.HasIndex(c => new { c.TaskId, c.CreatedAt })
+            .HasDatabaseName("ix_comments_task_created_at");
+
         builder.HasOne(c => c.User)
             .WithMany(u => u.Comments)
             .HasForeignKey(c => c.UserId)

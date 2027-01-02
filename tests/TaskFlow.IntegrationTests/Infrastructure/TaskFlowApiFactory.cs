@@ -49,6 +49,7 @@ public sealed class TaskFlowApiFactory : WebApplicationFactory<Program>, IAsyncL
             ["Smtp:Enabled"] = "true",
             ["Outbox:Enabled"] = "false",
             ["Media:RootDir"] = _mediaRootDir,
+            ["Auth:TokenCheckCacheSeconds"] = "0",
             ["RateLimiting:Auth:PermitLimit"] = "100000"
         };
         foreach (var (key, value) in settings)

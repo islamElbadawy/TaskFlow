@@ -1,5 +1,6 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using TaskFlow.Domain.Entities;
+using TaskFlow.Domain.Enums;
 using TaskFlow.Domain.Interfaces;
 using TaskFlow.Infrastructure.Data.Context;
 
@@ -42,5 +43,33 @@ public class UnitOfWork : IUnitOfWork
     public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         return _context.SaveChangesAsync(cancellationToken);
+    }
+
+    public Task<int> MarkAllNotificationsReadAsync(Guid userId, CancellationToken cancellationToken = default) =>
+        _context.Notifications
+            .Where(n => n.UserId == userId && !n.IsRead)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(n => n.IsRead, true)
+                .SetProperty(n => n.UpdatedAt, DateTime.UtcNow),
+                cancellationToken);
+
+    public Task<int> UnassignOpenTeamTasksAsync(Guid teamId, Guid userId, CancellationToken cancellationToken = default) =>
+        _context.Tasks
+            .Where(t => t.TeamId == teamId && t.AssignedToUserId == userId && t.Status != TaskItemStatus.Done)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(t => t.AssignedToUserId, (Guid?)null)
+                .SetProperty(t => t.UpdatedAt, DateTime.UtcNow),
+                cancellationToken);
+
+    public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> action,
+        CancellationToken cancellationToken = default)
+    {
+        var strategy = _context.Database.CreateExecutionStrategy();
+        await strategy.ExecuteAsync(async ct =>
+        {
+            await using var tx = await _context.Database.BeginTransactionAsync(ct);
+            await action(ct);
+            await tx.CommitAsync(ct);
+        }, cancellationToken);
     }
 }

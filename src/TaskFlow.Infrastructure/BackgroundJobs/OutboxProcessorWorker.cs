@@ -44,9 +44,11 @@ public sealed class OutboxProcessorWorker : BackgroundService
         Task<bool>? timerTask = null;
         Task? signalTask = null;
 
+        var firstRun = true;
         while (!stoppingToken.IsCancellationRequested)
         {
-            await RunOnceAsync(stoppingToken);
+            await RunOnceAsync(runMaintenance: firstRun, stoppingToken);
+            firstRun = false;
 
             timerTask ??= timer.WaitForNextTickAsync(stoppingToken).AsTask();
             signalTask ??= _signal.WaitAsync(stoppingToken);
@@ -58,6 +60,7 @@ public sealed class OutboxProcessorWorker : BackgroundService
                 timerTask = null;
                 if (!hasNext)
                     break;
+                firstRun = true;
             }
             else
             {
@@ -67,24 +70,30 @@ public sealed class OutboxProcessorWorker : BackgroundService
         }
     }
 
-    private async Task RunOnceAsync(CancellationToken stoppingToken)
+    private async Task RunOnceAsync(bool runMaintenance, CancellationToken stoppingToken)
     {
         try
         {
             await using var scope = _scopeFactory.CreateAsyncScope();
             var processor = scope.ServiceProvider.GetRequiredService<IOutboxProcessor>();
 
-            var recovered = await processor.RecoverStuckMessagesAsync(stoppingToken);
-            if (recovered > 0)
-                _logger.LogWarning("Outbox worker recovered {Count} stuck Processing row(s)", recovered);
+            if (runMaintenance)
+            {
+                var recovered = await processor.RecoverStuckMessagesAsync(stoppingToken);
+                if (recovered > 0)
+                    _logger.LogWarning("Outbox worker recovered {Count} stuck Processing row(s)", recovered);
+            }
 
             var sent = await processor.ProcessDueEmailsAsync(stoppingToken);
             if (sent > 0)
                 _logger.LogInformation("Outbox worker delivered {Count} email(s)", sent);
 
-            var purged = await processor.CleanupSentMessagesAsync(stoppingToken);
-            if (purged > 0)
-                _logger.LogInformation("Outbox worker purged {Count} old sent outbox row(s)", purged);
+            if (runMaintenance)
+            {
+                var purged = await processor.CleanupSentMessagesAsync(stoppingToken);
+                if (purged > 0)
+                    _logger.LogInformation("Outbox worker purged {Count} old sent outbox row(s)", purged);
+            }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {

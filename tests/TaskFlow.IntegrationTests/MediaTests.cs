@@ -40,6 +40,14 @@ public sealed class MediaTests(TaskFlowApiFactory factory)
         Assert.Equal("image/webp", served.Content.Headers.ContentType?.MediaType);
         Assert.Equal("nosniff", served.Headers.GetValues("X-Content-Type-Options").Single());
 
+        // Conditional request with matching ETag returns 304 Not Modified without reading body from disk.
+        var etag = served.Headers.ETag?.Tag;
+        Assert.False(string.IsNullOrWhiteSpace(etag));
+        using var conditionalReq = new HttpRequestMessage(HttpMethod.Get, $"{updated.AvatarUrl}?size=full");
+        conditionalReq.Headers.TryAddWithoutValidation("If-None-Match", etag);
+        var notModified = await anonymous.SendAsync(conditionalReq);
+        Assert.Equal(HttpStatusCode.NotModified, notModified.StatusCode);
+
         // Delete avatar
         var deleted = await user.Client.DeleteAsync("/api/users/me/avatar");
         Assert.Equal(HttpStatusCode.OK, deleted.StatusCode);

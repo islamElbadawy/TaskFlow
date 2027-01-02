@@ -5,6 +5,8 @@ namespace TaskFlow.Application.Common;
 
 public readonly record struct TeamAccessInfo(TeamRole Role, bool IsSuspended, string? SuspensionReason);
 
+public readonly record struct TeamLookupAccess(bool Exists, TeamAccessInfo? Access);
+
 /// <summary>Shared team membership, suspension lockout, and Super Admin checks.</summary>
 public static class TeamAccessExtensions
 {
@@ -16,6 +18,27 @@ public static class TeamAccessExtensions
         string.IsNullOrWhiteSpace(reason)
             ? "This team has been suspended by an administrator."
             : $"This team has been suspended: {reason}";
+
+    /// <summary>Returns whether <paramref name="teamId"/> exists alongside the caller's role and suspension state in one query.</summary>
+    public static async Task<TeamLookupAccess> GetTeamAccessWithExistenceAsync(this IUnitOfWork unitOfWork, Guid teamId,
+        Guid userId, CancellationToken cancellationToken)
+    {
+        var row = (await unitOfWork.Teams.ListAsync(
+            t => t.Id == teamId,
+            t => new
+            {
+                t.IsSuspended,
+                t.SuspensionReason,
+                Role = t.Members.Where(m => m.UserId == userId).Select(m => (TeamRole?)m.Role).FirstOrDefault()
+            },
+            cancellationToken)).SingleOrDefault();
+
+        if (row is null)
+            return new TeamLookupAccess(false, null);
+
+        return new TeamLookupAccess(true,
+            row.Role is { } role ? new TeamAccessInfo(role, row.IsSuspended, row.SuspensionReason) : null);
+    }
 
     /// <summary>Returns the caller's role and team suspension state, or null if not a member.</summary>
     public static async Task<TeamAccessInfo?> GetTeamAccessAsync(this IUnitOfWork unitOfWork, Guid teamId, Guid userId,
