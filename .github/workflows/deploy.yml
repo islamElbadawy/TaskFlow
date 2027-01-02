@@ -108,6 +108,16 @@ jobs:
           GH_REF: ${{ github.ref_name }}
           API_IMAGE: ${{ needs.build-api.outputs.image }}
           WEB_IMAGE: ${{ needs.build-web.outputs.image }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID || vars.GOOGLE_CLIENT_ID }}
+          APP_PUBLIC_URL: ${{ secrets.APP_PUBLIC_URL || vars.APP_PUBLIC_URL }}
+          SMTP_ENABLED: ${{ secrets.SMTP_ENABLED || vars.SMTP_ENABLED }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST || vars.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT || vars.SMTP_PORT }}
+          SMTP_SECURITY: ${{ secrets.SMTP_SECURITY || vars.SMTP_SECURITY }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME || vars.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_FROM_ADDRESS: ${{ secrets.SMTP_FROM_ADDRESS || vars.SMTP_FROM_ADDRESS }}
+          SMTP_FROM_NAME: ${{ secrets.SMTP_FROM_NAME || vars.SMTP_FROM_NAME }}
         run: |
           set -e
           mkdir -p ~/.ssh
@@ -128,6 +138,16 @@ jobs:
             printf 'GH_ACTOR=%q\n' "$GH_ACTOR"
             printf 'API_IMAGE=%q\n' "$API_IMAGE"
             printf 'WEB_IMAGE=%q\n' "$WEB_IMAGE"
+            printf 'SYNC_GOOGLE_CLIENT_ID=%q\n' "$GOOGLE_CLIENT_ID"
+            printf 'SYNC_APP_PUBLIC_URL=%q\n' "$APP_PUBLIC_URL"
+            printf 'SYNC_SMTP_ENABLED=%q\n' "$SMTP_ENABLED"
+            printf 'SYNC_SMTP_HOST=%q\n' "$SMTP_HOST"
+            printf 'SYNC_SMTP_PORT=%q\n' "$SMTP_PORT"
+            printf 'SYNC_SMTP_SECURITY=%q\n' "$SMTP_SECURITY"
+            printf 'SYNC_SMTP_USERNAME=%q\n' "$SMTP_USERNAME"
+            printf 'SYNC_SMTP_PASSWORD=%q\n' "$SMTP_PASSWORD"
+            printf 'SYNC_SMTP_FROM_ADDRESS=%q\n' "$SMTP_FROM_ADDRESS"
+            printf 'SYNC_SMTP_FROM_NAME=%q\n' "$SMTP_FROM_NAME"
             cat << 'REMOTE_SCRIPT'
           DEPLOY_DIR="$1"
           GH_REPO="$2"
@@ -155,11 +175,71 @@ jobs:
           git fetch "$AUTH_URL" "$GH_REF"
           git checkout -B "$GH_REF" FETCH_HEAD
 
-          echo "==> [3/5] Checking .env in $DEPLOY_DIR..."
+          echo "==> [3/5] Checking and syncing .env in $DEPLOY_DIR..."
           if [ ! -f .env ]; then
             echo "ERROR: .env not found in $DEPLOY_DIR. Copy .env.example to .env and set POSTGRES_PASSWORD and JWT_SECRET."
             exit 1
           fi
+
+          upsert_env() {
+            local key="$1"
+            local val="$2"
+            if [ -z "$val" ]; then
+              return 0
+            fi
+
+            local formatted="$val"
+            case "$val" in
+              *"'"*)
+                local escaped="$val"
+                escaped="${escaped//\\/\\\\}"
+                escaped="${escaped//\"/\\\"}"
+                escaped="${escaped//\$/\\\$}"
+                formatted="\"${escaped}\""
+                ;;
+              *[[:space:]\#\$\\\"]*)
+                formatted="'${val}'"
+                ;;
+            esac
+
+            local tmp
+            tmp="$(mktemp .env.XXXXXX)"
+            chmod 600 "$tmp"
+
+            local found=0
+            local line
+            while IFS= read -r line || [ -n "$line" ]; do
+              case "$line" in
+                "${key}="*)
+                  if [ "$found" -eq 0 ]; then
+                    printf '%s=%s\n' "$key" "$formatted" >> "$tmp"
+                    found=1
+                  fi
+                  ;;
+                *)
+                  printf '%s\n' "$line" >> "$tmp"
+                  ;;
+              esac
+            done < .env
+
+            if [ "$found" -eq 0 ]; then
+              printf '%s=%s\n' "$key" "$formatted" >> "$tmp"
+            fi
+
+            mv "$tmp" .env
+            echo "  - Synced ${key} into .env"
+          }
+
+          upsert_env GOOGLE_CLIENT_ID "$SYNC_GOOGLE_CLIENT_ID"
+          upsert_env APP_PUBLIC_URL "$SYNC_APP_PUBLIC_URL"
+          upsert_env SMTP_ENABLED "$SYNC_SMTP_ENABLED"
+          upsert_env SMTP_HOST "$SYNC_SMTP_HOST"
+          upsert_env SMTP_PORT "$SYNC_SMTP_PORT"
+          upsert_env SMTP_SECURITY "$SYNC_SMTP_SECURITY"
+          upsert_env SMTP_USERNAME "$SYNC_SMTP_USERNAME"
+          upsert_env SMTP_PASSWORD "$SYNC_SMTP_PASSWORD"
+          upsert_env SMTP_FROM_ADDRESS "$SYNC_SMTP_FROM_ADDRESS"
+          upsert_env SMTP_FROM_NAME "$SYNC_SMTP_FROM_NAME"
 
           echo "==> [4/5] Logging in to GHCR and pulling images..."
           trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
